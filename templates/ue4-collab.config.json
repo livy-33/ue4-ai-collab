@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "projectName": "{{PROJECT_NAME}}",
+  "uprojectFile": "{{UPROJECT_FILE}}",
+  "ueVersion": "{{UE_VERSION}}",
+  "editorTarget": "{{EDITOR_TARGET}}",
+  "primaryModule": "{{PRIMARY_MODULE}}",
+  "win64EditorDll": "Binaries/Win64/UE4Editor-{{PRIMARY_MODULE}}.dll",
+  "win64UhtManifest": "Intermediate/Build/Win64/{{EDITOR_TARGET}}/Development/{{EDITOR_TARGET}}.uhtmanifest",
+  "platforms": [
+    "Win64",
+    "Android",
+    "IOS"
+  ],
+  "tools": [
+    "codex",
+    "claude",
+    "agy",
+    "cursor",
+    "copilot"
+  ],
+  "hooks": {
+    "deferredBuild": true,
+    "ruleBudgetMaxBytes": 24000,
+    "ruleBudgetWarnBytes": 20000
+  },
+  "gitGuard": {
+    "requireLfs": true,
+    "overlayDir": "",
+    "overlayAllowedDataPatterns": [],
+    "overlayBlockedPathPatterns": [
+      "BluePrints/UI/*",
+      "*_WB.uasset",
+      "*_WB.uexp"
+    ],
+    "blockCookedOutsideOverlay": true
+  },
+  "delivery": {
+    "apkNamePattern": "{{PROJECT_NAME}}-dev<YYMMDDHHmm>-<desc>.apk",
+    "hotfixPakPattern": "{{PROJECT_NAME_LOWER}}_data_<desc>_<YYMMDDNN>_p.pak",
+    "taskDocDir": ""
+  }
+}

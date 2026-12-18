@@ -1,0 +1,12 @@
+---
+description: UE4 team AI collaboration guardrails and rule router (SSOT bridge to AGENTS.md)
+alwaysApply: true
+---
+
+# UE4 AI Collaboration Bridge (Cursor)
+
+本仓库的 AI 协作规范以根目录 `AGENTS.md` 及 `.agents/rules/`、`.agents/skills/` 为唯一真源（Single Source of Truth）。
+
+1. 执行任何代码修改、资源处理、编译、打包或 Git 操作前，必须先阅读并严格遵守根目录 `AGENTS.md` 的全部全局红线。
+2. 按 `AGENTS.md` 第 1 节路由表按需读取 `.agents/rules/*.md` 详细规范与 `.agents/skills/*/SKILL.md` 操作流程。
+3. 严禁在未获用户本轮明确授权时自动运行 `UnrealBuildTool`、严禁 `git add .`、严禁强杀正在运行中的 `UE4Editor`、严禁把编译通过冒充真机验证通过。

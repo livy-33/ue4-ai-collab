@@ -1,0 +1,6 @@
+interface:
+  display_name: "UE4 热更 Pak 打包与四步校验"
+  short_description: "校验热更命名、跨平台 Cook 边界，执行 UnrealPak 四步校验并生成交付清单"
+  default_prompt: "使用 $ue4-hotfix-pak 核对本次热更清单的跨平台边界与 8 位批次命名，执行 UnrealPak 四步校验并生成交付清单与版本变更列表。"
+policy:
+  allow_implicit_invocation: true

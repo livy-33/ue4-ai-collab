@@ -1,0 +1,34 @@
+{
+  "name": "ue4-ai-collab",
+  "version": "1.0.0",
+  "description": "Cross-tool AI collaboration governance kit for large Unreal Engine 4 projects — project-level thin AGENTS.md injection, modular rules, reusable Agent Skills, and Git/Agent hooks for Codex, Claude Code, Antigravity (AGY), Cursor, and GitHub Copilot.",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/livy-33/ue4-ai-collab.git"
+  },
+  "homepage": "https://github.com/livy-33/ue4-ai-collab#readme",
+  "bugs": {
+    "url": "https://github.com/livy-33/ue4-ai-collab/issues"
+  },
+  "type": "module",
+  "bin": {
+    "ue4-collab": "./bin/ue4-collab.mjs"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "scripts": {
+    "doctor:self": "node ./bin/ue4-collab.mjs doctor --self"
+  },
+  "keywords": [
+    "unreal-engine",
+    "ue4",
+    "ai-collaboration",
+    "agents-md",
+    "claude-code",
+    "codex",
+    "antigravity",
+    "skills"
+  ],
+  "license": "MIT"
+}

@@ -1,0 +1,6 @@
+interface:
+  display_name: "UE4 规范提交与交接播报"
+  short_description: "按路径精确暂存与 LFS/门禁核验，生成任务列表 Commit、发群变更单与诚实交接报告"
+  default_prompt: "使用 $ue4-commit-and-handoff 核对暂存区与 LFS/门禁状态，按完成任务列表模板安全提交并输出诚实验证边界。"
+policy:
+  allow_implicit_invocation: true

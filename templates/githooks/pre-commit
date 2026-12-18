@@ -1,0 +1,230 @@
+#!/bin/sh
+# {{PROJECT_NAME}} UE4 pre-commit guardrails (cross-platform: Windows Git Bash / macOS / Linux)
+# - Blocks build/runtime residuals, OS metadata, signing credentials, delivery packages and art sources
+# - Blocks cooked .uexp/.ubulk outside approved OVERLAY_DIR (or anywhere if OVERLAY_DIR is empty)
+# - Enforces paired .uasset <-> .uexp and matching Content/ source .uasset parity when OVERLAY_DIR is used
+# - Enforces Git LFS tracking and valid LFS pointers for UE4 binary assets
+# - Enforces <= 24,000 byte size cap on AGENTS.md and .agents/rules/*.md to prevent silent AI rule truncation
+
+set -u
+
+PROJECT_NAME="{{PROJECT_NAME}}"
+OVERLAY_DIR="{{OVERLAY_DIR}}"
+REQUIRE_LFS="{{REQUIRE_LFS}}"
+RULE_MAX_BYTES="{{RULE_MAX_BYTES}}"
+
+errors=0
+warnings=0
+
+err() {
+    printf '[pre-commit][ERROR] %s\n' "$1" >&2
+    errors=$((errors + 1))
+}
+
+warn() {
+    printf '[pre-commit][WARN] %s\n' "$1" >&2
+    warnings=$((warnings + 1))
+}
+
+tmp_dir="${TMPDIR:-/tmp}"
+tmp_dir="${tmp_dir%/}"
+[ -n "$tmp_dir" ] || tmp_dir="/tmp"
+staged_acmr="$tmp_dir/ue4-collab-staged-acmr-$$.tmp"
+staged_del="$tmp_dir/ue4-collab-staged-del-$$.tmp"
+trap 'rm -f "$staged_acmr" "$staged_del"' EXIT
+
+git -c core.quotepath=false diff --cached --name-only --diff-filter=ACMR > "$staged_acmr"
+git -c core.quotepath=false diff --cached --name-only --diff-filter=D > "$staged_del"
+
+is_in_list() {
+    LC_ALL=C grep -Fxq -- "$1" "$2" 2>/dev/null
+}
+
+is_indexed() {
+    git ls-files --error-unmatch -- "$1" >/dev/null 2>&1
+}
+
+# 1. Inspect Added / Copied / Modified / Renamed staged files
+while IFS= read -r file; do
+    [ -n "$file" ] || continue
+    lc=$(printf '%s' "$file" | LC_ALL=C tr '[:upper:]' '[:lower:]')
+
+    # 1a. Build/runtime residuals, OS metadata, and credentials (Plugins/*/Binaries/ may be tracked)
+    case "$lc" in
+        optionfile.dat|*/optionfile.dat|\
+        .ds_store|*/.ds_store|thumbs.db|*/thumbs.db|\
+        binaries/*|\
+        saved/*|*/saved/*|\
+        intermediate/*|*/intermediate/*|\
+        ddc/*|deriveddatacache/*|releases/*|\
+        *.keystore|*.jks|*.p12|*.pfx|*.mobileprovision|*.key|\
+        .env|*/.env|.env.*|*/.env.*)
+            err "禁止提交构建/运行残留、系统元数据或签名凭据：$file"
+            continue
+            ;;
+    esac
+
+    # 1b. Delivery packages and art engineering sources
+    case "$lc" in
+        *.pak|*.apk|*.obb|*.aab|*.ipa|*.psd)
+            err "禁止提交交付安装包、热更 Pak 或美术源稿：$file"
+            continue
+            ;;
+    esac
+
+    # 1c. AI collaboration rule file size guard (prevent 24 KB truncation)
+    case "$file" in
+        AGENTS.md|.agents/rules/*.md)
+            if [ -n "$RULE_MAX_BYTES" ] && [ "$RULE_MAX_BYTES" -gt 0 ] 2>/dev/null; then
+                rule_size=$(git cat-file -s ":$file" 2>/dev/null || printf '0')
+                if [ "$rule_size" -gt "$RULE_MAX_BYTES" ]; then
+                    err "AI 规则文件超过 ${RULE_MAX_BYTES} 字节上限（当前 ${rule_size} 字节），请拆分避免在 Antigravity 等工具中被静默截断：$file"
+                fi
+            fi
+            ;;
+    esac
+
+    # 1d. Cooked .uexp/.ubulk outside approved OVERLAY_DIR
+    case "$lc" in
+        *.uexp|*.ubulk)
+            if [ -z "$OVERLAY_DIR" ]; then
+                err "禁止提交 Cook 派生产物（不可将 Cooked 文件反拷进 Content/）：$file"
+                continue
+            else
+                case "$file" in
+                    "$OVERLAY_DIR"/*)
+                        ;;
+                    *)
+                        err "禁止在 $OVERLAY_DIR/ 之外提交 Cook 产物：$file"
+                        continue
+                        ;;
+                esac
+            fi
+            ;;
+    esac
+
+    # 1e. Optional OVERLAY_DIR boundary and source-asset parity checks
+    if [ -n "$OVERLAY_DIR" ]; then
+        case "$file" in
+            "$OVERLAY_DIR"/*)
+                case "$lc" in
+                    */blueprints/ui/*|*_wb.uasset|*_wb.uexp)
+                        err "禁止将可热更 UMG 蓝图放入固定覆盖层目录 $OVERLAY_DIR/（应走增量热更 Pak）：$file"
+                        ;;
+                esac
+
+                peer=""
+                src=""
+                overlay_prefix="$OVERLAY_DIR/$PROJECT_NAME/"
+                case "$file" in
+                    "$overlay_prefix"Content/*.uasset)
+                        peer="${file%.uasset}.uexp"
+                        src="${file#$overlay_prefix}"
+                        ;;
+                    "$overlay_prefix"Content/*.uexp)
+                        peer="${file%.uexp}.uasset"
+                        rel="${file#$overlay_prefix}"
+                        src="${rel%.uexp}.uasset"
+                        ;;
+                esac
+
+                if [ -n "$peer" ]; then
+                    if ! is_indexed "$peer" || is_in_list "$peer" "$staged_del"; then
+                        err "覆盖层烘焙产物缺少配对文件（.uasset 与 .uexp 必须成对提交）：$file -> 缺少 $peer"
+                    elif ! is_in_list "$peer" "$staged_acmr"; then
+                        if ! git diff --quiet -- "$peer" 2>/dev/null; then
+                            err "覆盖层配对文件在工作区有未暂存改动，请与 $file 一并暂存：$peer"
+                        fi
+                    fi
+                fi
+
+                if [ -n "$src" ]; then
+                    if ! is_indexed "$src" || is_in_list "$src" "$staged_del"; then
+                        err "覆盖层资产缺少对应 Content/ 源资产（严禁只交 Cook 产物不交源资产）：$file -> 缺少 $src"
+                    elif ! is_in_list "$src" "$staged_acmr"; then
+                        if ! git diff --quiet -- "$src" 2>/dev/null; then
+                            err "对应源资产 $src 在工作区有未暂存改动，请与覆盖层 $file 同步暂存提交"
+                        else
+                            warn "本次仅更新了覆盖层 $file，未改动源资产 $src；请确认源资产已是最新且未被 UE4Editor 锁定"
+                        fi
+                    fi
+                fi
+                ;;
+        esac
+    fi
+
+    # 1f. Git LFS tracking and pointer integrity for binary assets
+    if [ "$REQUIRE_LFS" = "1" ]; then
+        case "$lc" in
+            *.uasset|*.umap|*.uexp|*.ubulk|*.bytes|*.locres|\
+            *.png|*.tga|*.jpg|*.jpeg|*.bmp|*.dds|\
+            *.wav|*.ogg|*.mp3|*.mp4|*.mov|\
+            *.ttf|*.otf|*.fbx|\
+            *.so|*.dll|*.lib|*.a|*.dylib|*.jar|*.aar|\
+            *.ushadercache)
+                attr_raw=$(git check-attr filter -- "$file")
+                attr=${attr_raw##*: filter: }
+                if [ "$attr" != "lfs" ]; then
+                    err "二进制资产未命中 .gitattributes 的 Git LFS 规则（filter=$attr）：$file"
+                else
+                    blob_size=$(git cat-file -s ":$file" 2>/dev/null || printf '0')
+                    if [ "$blob_size" -gt 1024 ]; then
+                        err "二进制资产未以 Git LFS 指针写入暂存区（直接存入了 ${blob_size} 字节原文件），请先执行 git lfs install 后重新暂存：$file"
+                    elif [ "$blob_size" -gt 0 ]; then
+                        idx_hdr=$(LC_ALL=C git cat-file -p ":$file" 2>/dev/null | LC_ALL=C tr -d '\0\r' | LC_ALL=C head -n 1)
+                        if [ "$idx_hdr" != "version https://git-lfs.github.com/spec/v1" ]; then
+                            err "二进制资产暂存对象不是合法 Git LFS 指针，请检查 git lfs 配置并重新暂存：$file"
+                        fi
+                    fi
+
+                    if [ -f "$file" ]; then
+                        wt_hdr=$(LC_ALL=C dd if="./$file" bs=42 count=1 2>/dev/null | LC_ALL=C tr -d '\0\r\n')
+                        if [ "$wt_hdr" = "version https://git-lfs.github.com/spec/v1" ]; then
+                            err "工作区文件是未拉取的 Git LFS 文本指针而非真实二进制，请先执行 git lfs pull：$file"
+                        fi
+                    fi
+                fi
+                ;;
+        esac
+    fi
+done < "$staged_acmr"
+
+# 2. Inspect Deleted staged files to prevent orphaned OVERLAY_DIR assets
+if [ -n "$OVERLAY_DIR" ]; then
+    overlay_prefix="$OVERLAY_DIR/$PROJECT_NAME/"
+    while IFS= read -r dfile; do
+        [ -n "$dfile" ] || continue
+        case "$dfile" in
+            Content/*.uasset)
+                ov_uasset="${overlay_prefix}$dfile"
+                ov_uexp="${overlay_prefix}${dfile%.uasset}.uexp"
+                if is_indexed "$ov_uasset" && ! is_in_list "$ov_uasset" "$staged_del"; then
+                    err "删除源资产 $dfile 会遗留孤立覆盖层资产，请一并清理：$ov_uasset"
+                fi
+                if is_indexed "$ov_uexp" && ! is_in_list "$ov_uexp" "$staged_del"; then
+                    err "删除源资产 $dfile 会遗留孤立覆盖层资产，请一并清理：$ov_uexp"
+                fi
+                ;;
+            "$overlay_prefix"Content/*.uasset)
+                peer="${dfile%.uasset}.uexp"
+                if is_indexed "$peer" && ! is_in_list "$peer" "$staged_del"; then
+                    err "删除覆盖层 $dfile 时必须同时删除配对文件：$peer"
+                fi
+                ;;
+            "$overlay_prefix"Content/*.uexp)
+                peer="${dfile%.uexp}.uasset"
+                if is_indexed "$peer" && ! is_in_list "$peer" "$staged_del"; then
+                    err "删除覆盖层 $dfile 时必须同时删除配对文件：$peer"
+                fi
+                ;;
+        esac
+    done < "$staged_del"
+fi
+
+if [ "$errors" -gt 0 ]; then
+    printf '\n[pre-commit] 校验未通过：共 %d 处错误，%d 条提醒。请按上方提示修正后重新提交。\n' "$errors" "$warnings" >&2
+    printf '[pre-commit] 规范说明见 AGENTS.md 与 .agents/rules/assets-hotfix-pak.md。\n' >&2
+    exit 1
+fi
+
+exit 0

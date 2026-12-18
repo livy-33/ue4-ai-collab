@@ -1,0 +1,6 @@
+interface:
+  display_name: "UE4 工作区与协作规范体检"
+  short_description: "只读核验多副本/UE4Editor 进程锁、uhtmanifest、Git LFS、钩子与 24KB 规则上限"
+  default_prompt: "使用 $ue4-workspace-audit 对当前 UE4 仓库执行只读体检，报告进程锁、引擎缓存路径、LFS/Git Hooks 状态与 AI 规则体积健康度。"
+policy:
+  allow_implicit_invocation: true

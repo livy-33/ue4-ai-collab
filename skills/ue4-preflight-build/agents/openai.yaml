@@ -1,0 +1,6 @@
+interface:
+  display_name: "UE4 编译前检与统一增量编译"
+  short_description: "核对缓存引擎路径、补丁/UBT 状态与四项锁定参数后再执行 UE4 增量编译"
+  default_prompt: "使用 $ue4-preflight-build 核对当前 UE4 工作区的进程锁、uhtmanifest 引擎路径与四项编译参数，确认无误后再执行本次编译并如实报告验证边界。"
+policy:
+  allow_implicit_invocation: true

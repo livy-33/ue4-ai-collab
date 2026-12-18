@@ -1,0 +1,11 @@
+# Enforce LF for POSIX hooks and shell scripts so Windows checkouts never break macOS/Linux/Git Bash
+*.sh text eol=lf
+templates/githooks/pre-commit text eol=lf
+templates/githooks/post-checkout text eol=lf
+templates/githooks/post-commit text eol=lf
+templates/githooks/post-merge text eol=lf
+templates/githooks/pre-push text eol=lf
+*.mjs text eol=lf
+*.json text eol=lf
+*.md text eol=lf
+*.ps1 text eol=crlf
