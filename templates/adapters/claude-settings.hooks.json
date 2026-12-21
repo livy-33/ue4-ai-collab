@@ -1,11 +1,23 @@
 {
   "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|PowerShell",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.agents/hooks/guard-dangerous-commands.mjs\"",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
     "Stop": [
       {
         "hooks": [
           {
             "type": "command",
-            "command": "node .agents/hooks/check-deferred-build.mjs",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.agents/hooks/check-deferred-build.mjs\"",
             "timeout": 8
           }
         ]
@@ -16,7 +28,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node .agents/hooks/check-rule-budget.mjs",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.agents/hooks/check-rule-budget.mjs\"",
             "timeout": 5
           }
         ]

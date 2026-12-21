@@ -24,9 +24,13 @@ foreach ($hook in $requiredHooks) {
     }
 }
 
-$gitLfs = Get-Command git-lfs -ErrorAction SilentlyContinue
-if (-not $gitLfs) {
-    throw '未在 PATH 中找到 git-lfs，请先安装并执行 git lfs install。'
+# 由 ue4-collab 按 gitGuard.requireLfs 渲染：1=项目使用 Git LFS，0=不使用
+$requireLfs = '{{REQUIRE_LFS}}'
+if ($requireLfs -eq '1') {
+    $gitLfs = Get-Command git-lfs -ErrorAction SilentlyContinue
+    if (-not $gitLfs) {
+        throw '未在 PATH 中找到 git-lfs，请先安装并执行 git lfs install。'
+    }
 }
 
 $currentPath = (& git -C $repoRoot config --local --get core.hooksPath 2>$null)
@@ -50,6 +54,10 @@ if ($verifiedPath -ne '.githooks') {
 
 Write-Host "[OK] 已启用仓库 Git Hooks：core.hooksPath = $verifiedPath"
 Write-Host "     - pre-commit    : 拦截残留/成品/凭据/越界 Cook 产物/规则超 24KB/LFS 漏跟踪"
+if ($requireLfs -ne '1') {
+    Write-Host "     - LFS 转发钩子  : 项目未启用 Git LFS（requireLfs=false），转发钩子为空操作"
+    exit 0
+}
 Write-Host "     - post-checkout : 转发至 git lfs post-checkout"
 Write-Host "     - post-commit   : 转发至 git lfs post-commit"
 Write-Host "     - post-merge    : 转发至 git lfs post-merge"

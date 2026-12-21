@@ -1,109 +1,75 @@
 # ue4-ai-collab — UE4 大型项目跨工具 AI 协作规范套件
 
-> **Cross-tool AI collaboration governance kit for large Unreal Engine 4 teams** — supports **Codex**, **Claude Code**, **Antigravity (AGY)**, **Cursor**, and **GitHub Copilot** via a single source of truth (`AGENTS.md` + `.agents/`), reusable Agent Skills, and deterministic Git/Agent hooks.
+> Shared UE4 project rules, reusable Skills and Git/Agent hooks for Codex, Claude Code, Antigravity, Cursor and GitHub Copilot.
 
-面向大型 **Unreal Engine 4** 项目团队的通用 AI 协作治理框架，抽象自大型跨端商业 UE4 项目的实战防踩坑经验。旨在让多位开发者与多个并行 AI 会话（**Codex、Claude Code、Antigravity / AGY、Cursor、GitHub Copilot**）在同一 UE4 仓库中高效协作而不互相踩坏编译缓存、锁定资产、污染 Git/LFS 或误发构建产物。
+让 Codex、Claude Code、Antigravity（AGY）、Cursor 和 GitHub Copilot 在同一个 UE4 仓库里共用编译、资产和提交规范。CLI 在项目根目录生成 `AGENTS.md`，按任务引用 `.agents/rules/` 下的 9 份规则和 `.agents/skills/` 下的 4 个工作流程。团队可以随项目提交这些文件。
 
-- **GitHub 仓库**：`https://github.com/livy-33/ue4-ai-collab`
-- **运行要求**：仅需 `Node.js >= 18`（零第三方 npm 依赖，克隆即用）
+**从 v1.0 升级请先用 `sync --dry-run`。** v1.1.0 开始记录生成文件的内容摘要。没有旧记录且与新模板不同的托管文件会被标记为冲突。处理方法见[迁移指南](docs/migration-from-legacy.md)。
+
+## 快速上手
+
+CLI 和 Agent 钩子使用 Node.js 18 及以上版本，无需安装 npm 依赖。Git 钩子需要 Git 和 POSIX shell（Windows 可用 Git for Windows），默认还需要 Git LFS。
+
+先克隆套件并预览即将生成的文件。请把示例路径换成目标 UE4 仓库根目录。
 
 ```bash
 git clone https://github.com/livy-33/ue4-ai-collab.git
 cd ue4-ai-collab
 node ./bin/ue4-collab.mjs doctor --self
+node ./bin/ue4-collab.mjs init --target "E:/Projects/MyUE4Game" --dry-run
 ```
 
-## 为什么选择「项目注入 + Skills + 机械门禁」混合最优解？
-
-详细对比与设计推导见 [架构选型决策文档](docs/architecture-decision.md)，核心结论如下：
-
-| 方案 | 能否防多会话并发冲突 | 团队 Git 自动同步 | 上下文开销 | 跨工具一致性 |
-| --- | --- | --- | --- | --- |
-| 纯 Skills（仅按需触发） | **弱**（改普通 Bug 时不会触发构建/提交 Skill，极易误跑 UBT 清空 PCH 或 `git add .`） | 差（全局目录因机而异） | 低 | 中 |
-| 纯项目注入（单一大文档） | 中（容易超 24 KB 截断线导致尾部红线静默丢失） | 强 | **高** | 中（Claude 不自动读 `AGENTS.md`） |
-| **本方案：混合三层架构（最优解）** | **强**（常驻薄入口 + 生命周期 Hook + Git pre-commit 三重兜底） | **强**（随仓库版本化） | **极低**（入口 <12 KB，规则/技能渐进加载） | **极高**（唯一真源 + 自动薄桥接） |
-
-### 四层协同架构
-
-1. **第一层 · 常驻薄入口（`AGENTS.md` < 12 KB）**：随项目 Git 版本化，仅放**无条件全局红线**（多会话延迟统一增量编译、四项编译参数锁定、编辑器文件锁、源资产 vs Cook 产物边界、诚实验证原则、统一提交规范）与按需路由索引表。
-2. **第二层 · 渐进式知识模块（`.agents/rules/*.md` + `.agents/skills/*`）**：
-   - 9 份领域规则文件（单文件严格 `< 20 KB`，预留安全余量以防 AGY 等工具 24 KB 截断）；
-   - 4 个标准 Open Agent Skills（`ue4-preflight-build`、`ue4-hotfix-pak`、`ue4-commit-and-handoff`、`ue4-workspace-audit`），既随项目注入到 `.agents/skills/`，也支持一键安装到全局工具目录。
-3. **第三层 · 确定性机械门禁（`.githooks/` + Agent Hooks）**：
-   - POSIX 跨平台 `.githooks/pre-commit` + 4 个 Git LFS 转发钩子（无论成员使用哪款 AI 或纯手工提交均生效）；
-   - 零依赖双协议 Agent 钩子（`.agents/hooks/check-deferred-build.mjs`），同时兼容 **Antigravity** 与 **Claude Code**，防止多会话各自触发 UBT 抢锁。
-4. **第四层 · 多 AI 工具自动桥接层**：以 `AGENTS.md` + `.agents/` 为**唯一真源（Single Source of Truth）**，CLI 一键生成各工具薄入口（`CLAUDE.md`、`@AGENTS.md`、`.claude/settings.json`、`.claude/skills/`、`.cursor/rules/ue4-collab.mdc`、`.github/copilot-instructions.md`），避免多份规则各自漂移。
-
-## 目录结构
-
-```text
-ue4-ai-collab/
-├── bin/ue4-collab.mjs             # 零依赖 CLI：init / sync / install-skills / doctor
-├── docs/
-│   ├── architecture-decision.md   # 架构选型：项目注入 vs Skills vs 混合三层
-│   ├── multi-tool-compatibility.md# Codex / Claude Code / AGY / Cursor / Copilot 接入矩阵
-│   └── migration-from-legacy.md   # 老 UE4 项目渐进式接入指南
-├── templates/
-│   ├── ue4-collab.config.json     # 项目元数据配置模板（项目名、UE版本、模块、覆盖层边界）
-│   ├── AGENTS.md                  # 常驻薄入口模板（<12 KB）
-│   ├── adapters/                  # CLAUDE.md / Cursor / Copilot / AGY Hooks / Claude Hooks
-│   ├── rules/                     # 9 份按需路由规则模板（均 <20 KB）
-│   ├── hooks/                     # 跨工具 Agent 生命周期钩子脚本
-│   └── githooks/                  # 跨平台 POSIX Git 门禁 + LFS 转发 + 安装脚本
-└── skills/                        # 4 个通用 UE4 标准化 Skills（含 agents/openai.yaml）
-```
-
-## 快速上手（无需 `npm install`，仅需 Node.js >= 18）
-
-### 1. 向目标 UE4 项目一键注入规范（推荐团队方式）
+确认预览后执行初始化。
 
 ```bash
-node ./bin/ue4-collab.mjs init \
-  --target "E:/Projects/MyUE4Game" \
-  --name "MyUE4Game" \
-  --ue "4.27.2" \
-  --tools all \
-  --with-githooks \
-  --with-agent-hooks
+node ./bin/ue4-collab.mjs init --target "E:/Projects/MyUE4Game"
 ```
 
-注入后在目标 UE4 仓库中启用 Git 门禁：
-- **Windows PowerShell**：`powershell -ExecutionPolicy Bypass -File .githooks\Install-GitHooks.ps1`
-- **macOS / Linux / Git Bash**：`sh .githooks/install-githooks.sh`
+`init` 默认从根目录的 `.uproject` 推断项目名，使用 UE 4.27.2，并生成全部工具入口和两类钩子。可用 `--name`、`--ue`、`--module`、`--editor-target`、`--overlay-dir` 或 `--tools codex,claude` 指定项目参数。运行 `node ./bin/ue4-collab.mjs --help` 查看选项。
 
-### 2. 单独将通用 UE4 Skills 安装到本机全局 AI 工具（可选）
+### 在目标项目中启用 Git 钩子
 
-适合尚未改造仓库、但希望先在个人机器的 Codex / Claude Code / Antigravity 中获得 UE4 编译前检、热更 Pak 校验与提交审计能力的场景：
+先审阅生成的脚本和 `ue4-collab.config.json`。安装脚本会将本地 `core.hooksPath` 设为 `.githooks`，已有的其他钩子需要先整合。每位成员在自己的 **目标仓库根目录** 运行一次对应命令。
+
+| 环境 | 安装命令 |
+| --- | --- |
+| Windows PowerShell | `powershell -ExecutionPolicy Bypass -File .githooks\Install-GitHooks.ps1` |
+| macOS、Linux、Git Bash | `sh .githooks/install-githooks.sh` |
+
+- **使用 Git LFS** 时，先安装 Git LFS 并配置目标仓库的 `.gitattributes`。套件不会自动迁移资产或创建跟踪规则。四个转发钩子会将 `post-checkout`、`post-commit`、`post-merge` 和 `pre-push` 交给 Git LFS。
+- **项目完全不用 Git LFS** 时，将配置中的 `gitGuard.requireLfs` 设为布尔值 `false`，在套件仓库运行下方的 `sync` 后再安装。安装脚本和 `pre-commit` 跳过 LFS 检查，四个转发钩子直接放行。构建残留、交付包、凭据和覆盖层检查仍生效。已有 LFS 资产的项目请保持默认值，以免推送时漏传大文件。
+
+### 同步与体检
+
+修改项目配置或更新套件后，在 **套件仓库** 执行。先查看预览，再决定是否写入。
+
+```bash
+node ./bin/ue4-collab.mjs sync --target "E:/Projects/MyUE4Game" --dry-run
+node ./bin/ue4-collab.mjs sync --target "E:/Projects/MyUE4Game"
+node ./bin/ue4-collab.mjs doctor --target "E:/Projects/MyUE4Game"
+```
+
+- 将 `.agents/.ue4-collab-manifest.json` 和生成文件一同提交。同步会更新未改动的文件，保留 `AGENTS.md` 的项目自定义区，清理上游已移除且本地未修改的托管文件。
+- 出现 `[CONFLICT]` 时，CLI 跳过该文件并以状态码 1 退出，其他文件仍可能已更新。先核对差异。仅在所有冲突都可覆盖时追加 `--force`，原文件会备份为 `*.ue4-collab.bak`。配置和钩子 JSON 单独合并，解析失败会中止。
+- `doctor` 检查规则体积、托管文件变化、Skills 副本差异、钩子脚本与注册情况、Git 钩子换行与启用状态。只有 `FAIL` 会使体检返回非零状态，请另行查看 `WARN`。
+
+## 钩子在什么时候生效
+
+| 时机 | 适用范围 | 行为 |
+| --- | --- | --- |
+| 会话启动 | Claude Code、AGY | `SessionStart` 提醒规则文件接近或超过字节预算。 |
+| 命令执行前 | Claude Code 的 Bash、PowerShell | `PreToolUse` 拒绝全量暂存、跳过提交或推送检查、强杀编辑器等常见命令。UBT、UAT、Cook、`git reset --hard` 和 `git clean -f` 等操作请求确认。 |
+| 会话收尾 | Claude Code、AGY | `Stop` 根据源码和本机编辑器模块的修改时间，提醒汇总可能尚未编译的改动。 |
+| 提交前 | 已安装 Git 钩子的本地仓库 | `pre-commit` 检查暂存文件路径、规则字节数、Cook 覆盖层配对，并在启用 LFS 时批量检查跟踪属性和指针。 |
+
+命令检查只识别部分常见写法，收尾提醒也不会锁住 UBT。并行开发仍需约定统一编译时机。各工具的注册方式、限制和临时关闭方法见[兼容说明](docs/multi-tool-compatibility.md)。
+
+## 可选安装与开发验证
+
+只需要编译前检、热更 Pak 校验、提交交接和工作区审计这 4 个 Skills 时，可单独安装到个人工具目录。该命令不会向项目写入规则或启用 Git 钩子。
 
 ```bash
 node ./bin/ue4-collab.mjs install-skills --tools agy,claude,codex --scope global
 ```
 
-### 3. 运行健康体检（防 24 KB 截断、防桥接漂移、防钩子换行损坏）
-
-```bash
-# 检查模板库自身
-node ./bin/ue4-collab.mjs doctor --self
-
-# 检查已注入的目标 UE4 项目
-node ./bin/ue4-collab.mjs doctor --target "E:/Projects/MyUE4Game"
-```
-
-### 4. 升级已接入项目的通用骨架
-
-编辑 `ue4-collab.config.json` 或上游规范迭代后，可执行增量同步（默认保留目标项目已有 `local-environment.md` 与标记为自定义的内容，支持 `--dry-run` 预览）：
-
-```bash
-node ./bin/ue4-collab.mjs sync --target "E:/Projects/MyUE4Game" --dry-run
-```
-
-## 解决的 8 类 UE4 大型项目核心冲突
-
-1. **多会话并行改 C++ 互相踩爆 PCH / 抢 UBT 锁**：实行「先改码、待确认再统一增量编译」+ 锁定 4 项编译参数（引擎路径、编译器路径、调试信息开关、共享配置目录）+ Stop Hook 防遗漏提醒。
-2. **多引擎副本与运行中 `UE4Editor.exe` 混淆**：强制用 `.uhtmanifest` 交叉校验引擎根路径、用进程命令行校验打开的 `.uproject`，严禁强杀正在锁定 `.uasset` 的编辑器。
-3. **误提交 Cook 产物、打包成品、凭据与损坏的 Git LFS 指针**：`.githooks/pre-commit` 在暂存区级机械拦截 `Saved/`、`Intermediate/`、`*.pak`/`*.apk`/`*.keystore`、孤立 `.uexp`/`.ubulk` 及未拉取的 LFS 指针，并附带 4 个 LFS 转发钩子避免 `core.hooksPath` 破坏大文件推送。
-4. **`PreBuildSteps` / `.Build.cs` / 全局头文件修改引发连锁重编**：明确 `.uproject` 的 `PreBuildSteps` 按宿主平台触发规则、模板与实际 `Build.cs` 同步规范，以及全局 UI 枚举/公共头文件预留策略。
-5. **移动端热更 Pak 优先级溢出与跨平台 Cook 混用**：规范 8 位日期批次命名防 `int32` 溢出、区分可跨端共用原始表与禁止混用的 ETC2/ASTC Cook 产物、明确覆盖层目录白名单。
-6. **Android 11+ 分区存储（Scoped Storage）静默写入失败**：禁止运行时持久化直接使用 `FPaths::ProjectSavedDir()`，统一抽象应用专属外部沙盒路径。
-7. **跨机器构建“口头成功”与验证失真**：严格划分「开发提交 / 发布候选 / 线上发布」三阶段边界，强制区分“编译通过 / 打包成功 / 真机验收”。
-8. **团队交付与追踪断层**：统一 Git Commit「完成任务列表」格式与面向策划/测试的一句话版本变更播报模板。
+维护套件时，在根目录运行 `npm test`。测试使用 Node.js 自带的测试框架，在临时仓库中验证 CLI、命令判定、Agent 钩子和 Git 提交行为。请安装 Git LFS 以运行完整的 LFS 测试。目录职责与编译、热更、交付工作流见[架构说明](docs/architecture-decision.md)。
