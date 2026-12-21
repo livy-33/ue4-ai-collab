@@ -5,8 +5,12 @@
 # - Enforces paired .uasset <-> .uexp and matching Content/ source .uasset parity when OVERLAY_DIR is used
 # - Enforces Git LFS tracking and valid LFS pointers for UE4 binary assets
 # - Enforces <= 24,000 byte size cap on AGENTS.md and .agents/rules/*.md to prevent silent AI rule truncation
+#
+# 性能说明：UE4 一次提交常含上千个 .uasset，而 Windows Git Bash 上每次 fork 子进程开销很大。
+# 因此普通资产的路径检查只做 shell 的 case 匹配，LFS 检查在第 2 阶段
+# 以 git check-attr --stdin / git cat-file --batch(-check) 批量完成。
 
-set -u
+set -eu
 
 PROJECT_NAME="{{PROJECT_NAME}}"
 OVERLAY_DIR="{{OVERLAY_DIR}}"
@@ -26,28 +30,48 @@ warn() {
     warnings=$((warnings + 1))
 }
 
-tmp_dir="${TMPDIR:-/tmp}"
-tmp_dir="${tmp_dir%/}"
-[ -n "$tmp_dir" ] || tmp_dir="/tmp"
-staged_acmr="$tmp_dir/ue4-collab-staged-acmr-$$.tmp"
-staged_del="$tmp_dir/ue4-collab-staged-del-$$.tmp"
-trap 'rm -f "$staged_acmr" "$staged_del"' EXIT
+tmp_root="${TMPDIR:-/tmp}"
+work_dir=$(mktemp -d "${tmp_root%/}/ue4-collab-precommit.XXXXXX") || {
+    printf '[pre-commit][ERROR] 无法创建临时目录\n' >&2
+    exit 1
+}
+trap 'rm -rf "$work_dir"' EXIT
 
-git -c core.quotepath=false diff --cached --name-only --diff-filter=ACMR > "$staged_acmr"
-git -c core.quotepath=false diff --cached --name-only --diff-filter=D > "$staged_del"
+staged_acmr="$work_dir/staged-acmr"
+staged_del="$work_dir/staged-del"
+lfs_candidates="$work_dir/lfs-candidates"
+: > "$lfs_candidates"
+
+# 重命名也必须检查旧路径是否遗留孤立资产。-z 保留未转义的路径，避免 Git 的
+# C 风格引号导致扩展名匹配失效。下游按行读路径，不接受文件名内的换行符。
+staged_paths() {
+    git diff --cached --no-renames --name-only -z --diff-filter="$1" > "$work_dir/paths-z"
+    if [ "$(wc -l < "$work_dir/paths-z")" -ne 0 ]; then
+        err "暂存文件名含换行符，无法可靠检查，请重命名后再提交"
+        exit 1
+    fi
+    LC_ALL=C tr '\000' '\n' < "$work_dir/paths-z" > "$2"
+}
+staged_paths ACMT "$staged_acmr"
+if [ -n "$OVERLAY_DIR" ]; then
+    staged_paths D "$staged_del"
+fi
+
+# 一次性生成小写路径列表，并与原路径逐行交错，避免主循环内每个文件都 fork 一次 tr
+LC_ALL=C tr '[:upper:]' '[:lower:]' < "$staged_acmr" > "$work_dir/staged-lc"
+paste -d '\n' "$staged_acmr" "$work_dir/staged-lc" > "$work_dir/staged-pairs"
 
 is_in_list() {
     LC_ALL=C grep -Fxq -- "$1" "$2" 2>/dev/null
 }
 
 is_indexed() {
-    git ls-files --error-unmatch -- "$1" >/dev/null 2>&1
+    git --literal-pathspecs ls-files --cached --error-unmatch -- "$1" >/dev/null 2>&1
 }
 
 # 1. Inspect Added / Copied / Modified / Renamed staged files
-while IFS= read -r file; do
+while IFS= read -r file && IFS= read -r lc; do
     [ -n "$file" ] || continue
-    lc=$(printf '%s' "$file" | LC_ALL=C tr '[:upper:]' '[:lower:]')
 
     # 1a. Build/runtime residuals, OS metadata, and credentials (Plugins/*/Binaries/ may be tracked)
     case "$lc" in
@@ -119,33 +143,33 @@ while IFS= read -r file; do
                 case "$file" in
                     "$overlay_prefix"Content/*.uasset)
                         peer="${file%.uasset}.uexp"
-                        src="${file#$overlay_prefix}"
+                        src="${file#"$overlay_prefix"}"
                         ;;
                     "$overlay_prefix"Content/*.uexp)
                         peer="${file%.uexp}.uasset"
-                        rel="${file#$overlay_prefix}"
+                        rel="${file#"$overlay_prefix"}"
                         src="${rel%.uexp}.uasset"
                         ;;
                 esac
 
                 if [ -n "$peer" ]; then
-                    if ! is_indexed "$peer" || is_in_list "$peer" "$staged_del"; then
+                    if ! is_indexed "$peer"; then
                         err "覆盖层烘焙产物缺少配对文件（.uasset 与 .uexp 必须成对提交）：$file -> 缺少 $peer"
                     elif ! is_in_list "$peer" "$staged_acmr"; then
-                        if ! git diff --quiet -- "$peer" 2>/dev/null; then
+                        if ! git --literal-pathspecs diff --quiet -- "$peer" 2>/dev/null; then
                             err "覆盖层配对文件在工作区有未暂存改动，请与 $file 一并暂存：$peer"
                         fi
                     fi
                 fi
 
                 if [ -n "$src" ]; then
-                    if ! is_indexed "$src" || is_in_list "$src" "$staged_del"; then
+                    if ! is_indexed "$src"; then
                         err "覆盖层资产缺少对应 Content/ 源资产（严禁只交 Cook 产物不交源资产）：$file -> 缺少 $src"
                     elif ! is_in_list "$src" "$staged_acmr"; then
-                        if ! git diff --quiet -- "$src" 2>/dev/null; then
+                        if ! git --literal-pathspecs diff --quiet -- "$src" 2>/dev/null; then
                             err "对应源资产 $src 在工作区有未暂存改动，请与覆盖层 $file 同步暂存提交"
                         else
-                            warn "本次仅更新了覆盖层 $file，未改动源资产 $src；请确认源资产已是最新且未被 UE4Editor 锁定"
+                            warn "本次仅更新了覆盖层 ${file}，未改动源资产 ${src}；请确认源资产已是最新且未被 UE4Editor 锁定"
                         fi
                     fi
                 fi
@@ -153,7 +177,7 @@ while IFS= read -r file; do
         esac
     fi
 
-    # 1f. Git LFS tracking and pointer integrity for binary assets
+    # 1f. 收集需要 Git LFS 管理的二进制资产，留到第 2 阶段批量校验
     if [ "$REQUIRE_LFS" = "1" ]; then
         case "$lc" in
             *.uasset|*.umap|*.uexp|*.ubulk|*.bytes|*.locres|\
@@ -162,34 +186,100 @@ while IFS= read -r file; do
             *.ttf|*.otf|*.fbx|\
             *.so|*.dll|*.lib|*.a|*.dylib|*.jar|*.aar|\
             *.ushadercache)
-                attr_raw=$(git check-attr filter -- "$file")
-                attr=${attr_raw##*: filter: }
-                if [ "$attr" != "lfs" ]; then
-                    err "二进制资产未命中 .gitattributes 的 Git LFS 规则（filter=$attr）：$file"
-                else
-                    blob_size=$(git cat-file -s ":$file" 2>/dev/null || printf '0')
-                    if [ "$blob_size" -gt 1024 ]; then
-                        err "二进制资产未以 Git LFS 指针写入暂存区（直接存入了 ${blob_size} 字节原文件），请先执行 git lfs install 后重新暂存：$file"
-                    elif [ "$blob_size" -gt 0 ]; then
-                        idx_hdr=$(LC_ALL=C git cat-file -p ":$file" 2>/dev/null | LC_ALL=C tr -d '\0\r' | LC_ALL=C head -n 1)
-                        if [ "$idx_hdr" != "version https://git-lfs.github.com/spec/v1" ]; then
-                            err "二进制资产暂存对象不是合法 Git LFS 指针，请检查 git lfs 配置并重新暂存：$file"
-                        fi
-                    fi
-
-                    if [ -f "$file" ]; then
-                        wt_hdr=$(LC_ALL=C dd if="./$file" bs=42 count=1 2>/dev/null | LC_ALL=C tr -d '\0\r\n')
-                        if [ "$wt_hdr" = "version https://git-lfs.github.com/spec/v1" ]; then
-                            err "工作区文件是未拉取的 Git LFS 文本指针而非真实二进制，请先执行 git lfs pull：$file"
-                        fi
-                    fi
-                fi
+                printf '%s\n' "$file" >> "$lfs_candidates"
                 ;;
         esac
     fi
-done < "$staged_acmr"
+done < "$work_dir/staged-pairs"
 
-# 2. Inspect Deleted staged files to prevent orphaned OVERLAY_DIR assets
+# 2. Git LFS 批量校验（Git 调用次数与暂存文件数无关）
+LFS_HEADER="version https://git-lfs.github.com/spec/v1"
+if [ "$REQUIRE_LFS" = "1" ] && [ -s "$lfs_candidates" ]; then
+    lfs_tracked="$work_dir/lfs-tracked"
+    lfs_small="$work_dir/lfs-small"
+    : > "$lfs_tracked"
+    : > "$lfs_small"
+
+    # 2a. .gitattributes 命中检查：-z 模式输出 "路径\0属性\0值\0"，转成三行一组读取
+    LC_ALL=C tr '\n' '\000' < "$lfs_candidates" > "$work_dir/lfs-candidates-z"
+    git check-attr --cached -z --stdin filter < "$work_dir/lfs-candidates-z" > "$work_dir/lfs-attrs-z"
+    LC_ALL=C tr '\000' '\n' < "$work_dir/lfs-attrs-z" > "$work_dir/lfs-attrs"
+    while IFS= read -r path && IFS= read -r _attr && IFS= read -r value; do
+        if [ "$value" != "lfs" ]; then
+            err "二进制资产未命中 .gitattributes 的 Git LFS 规则（filter=${value}）：$path"
+        else
+            printf '%s\n' "$path" >> "$lfs_tracked"
+        fi
+    done < "$work_dir/lfs-attrs"
+
+    # 2b. 暂存区对象大小：LFS 指针约 130 字节，超过 1024 字节说明原文件被直接写入了暂存区
+    if [ -s "$lfs_tracked" ]; then
+        sed 's/^/:/' "$lfs_tracked" | git cat-file --batch-check='%(objectsize)' > "$work_dir/lfs-sizes"
+        paste -d '\n' "$lfs_tracked" "$work_dir/lfs-sizes" > "$work_dir/lfs-size-pairs"
+        while IFS= read -r path && IFS= read -r size; do
+            case "$size" in
+                ''|*[!0-9]*) err "无法读取二进制资产暂存对象：$path"; continue ;;
+            esac
+            if [ "$size" -gt 1024 ]; then
+                err "二进制资产未以 Git LFS 指针写入暂存区（直接存入了 ${size} 字节原文件），请先执行 git lfs install 后重新暂存：$path"
+            else
+                printf '%s\n' "$path" >> "$lfs_small"
+            fi
+        done < "$work_dir/lfs-size-pairs"
+    fi
+
+    if [ -s "$lfs_small" ]; then
+        # 2c. 暂存对象必须是合法 LFS 指针：一次 cat-file --batch 输出全部内容，awk 按字节数切分对象。
+        #     先把 NUL 替换成等长的 \001，保证各 awk 实现按 C 语言环境稳定计数。
+        #     每个对象输出一行：OK / BAD / MISSING，顺序与输入一致。
+        sed 's/^/:/' "$lfs_small" | git cat-file --batch > "$work_dir/lfs-blobs"
+        LC_ALL=C tr '\000' '\001' < "$work_dir/lfs-blobs" \
+            | LC_ALL=C awk -v hdr="$LFS_HEADER" '
+                need == 0 {
+                    if ($NF == "missing") { print "MISSING"; next }
+                    # 对象头：<oid> <type> <size>；内容之后 git 额外输出一个换行
+                    need = $3 + 1; first = 1; empty = ($3 == 0)
+                    ok = oid = size = 0
+                    next
+                }
+                {
+                    line = $0; sub(/\r$/, "", line)
+                    if (first) { ok = (line == hdr); first = 0 }
+                    if (line ~ /^oid sha256:[0-9a-f]+$/ && length(line) == 75) oid = 1
+                    if (line ~ /^size [0-9]+$/) size = 1
+                    need -= length($0) + 1
+                    if (need <= 0) { print (empty || (ok && oid && size) ? "OK" : "BAD"); need = 0 }
+                }' > "$work_dir/lfs-headers"
+        paste -d '\n' "$lfs_small" "$work_dir/lfs-headers" > "$work_dir/lfs-header-pairs"
+        while IFS= read -r path && IFS= read -r verdict; do
+            if [ "$verdict" != "OK" ]; then
+                err "二进制资产暂存对象不是合法 Git LFS 指针，请检查 git lfs 配置并重新暂存：$path"
+            fi
+        done < "$work_dir/lfs-header-pairs"
+
+        # 2d. 工作区文件本身是未拉取的 LFS 文本指针（此时暂存对象必然也是小指针，只需检查 lfs_small）
+        #     路径统一加 ./ 前缀，避免以 - 开头或含 = 的文件名被 awk 当作选项/变量赋值。
+        #     先用 find 限制文件大小，避免 awk 在大型二进制文件中读取超长的第一行。
+        : > "$work_dir/wt-files"
+        while IFS= read -r path; do
+            if [ -f "$path" ]; then printf './%s\0' "$path" >> "$work_dir/wt-files"; fi
+        done < "$lfs_small"
+        if [ -s "$work_dir/wt-files" ]; then
+            xargs -0 sh -c 'find "$@" -type f -size -1025c -print0' sh \
+                < "$work_dir/wt-files" > "$work_dir/wt-small"
+            # shellcheck disable=SC2016
+            xargs -0 env LC_ALL=C awk -v hdr="$LFS_HEADER" '
+                    FNR == 1 { line = $0; sub(/\r$/, "", line); if (line == hdr) print substr(FILENAME, 3); nextfile }' \
+                < "$work_dir/wt-small" > "$work_dir/wt-pointers"
+            while IFS= read -r path; do
+                [ -n "$path" ] || continue
+                err "工作区文件是未拉取的 Git LFS 文本指针而非真实二进制，请先执行 git lfs pull：$path"
+            done < "$work_dir/wt-pointers"
+        fi
+    fi
+fi
+
+# 3. Inspect Deleted staged files to prevent orphaned OVERLAY_DIR assets
 if [ -n "$OVERLAY_DIR" ]; then
     overlay_prefix="$OVERLAY_DIR/$PROJECT_NAME/"
     while IFS= read -r dfile; do
@@ -198,22 +288,22 @@ if [ -n "$OVERLAY_DIR" ]; then
             Content/*.uasset)
                 ov_uasset="${overlay_prefix}$dfile"
                 ov_uexp="${overlay_prefix}${dfile%.uasset}.uexp"
-                if is_indexed "$ov_uasset" && ! is_in_list "$ov_uasset" "$staged_del"; then
+                if is_indexed "$ov_uasset"; then
                     err "删除源资产 $dfile 会遗留孤立覆盖层资产，请一并清理：$ov_uasset"
                 fi
-                if is_indexed "$ov_uexp" && ! is_in_list "$ov_uexp" "$staged_del"; then
+                if is_indexed "$ov_uexp"; then
                     err "删除源资产 $dfile 会遗留孤立覆盖层资产，请一并清理：$ov_uexp"
                 fi
                 ;;
             "$overlay_prefix"Content/*.uasset)
                 peer="${dfile%.uasset}.uexp"
-                if is_indexed "$peer" && ! is_in_list "$peer" "$staged_del"; then
+                if is_indexed "$peer"; then
                     err "删除覆盖层 $dfile 时必须同时删除配对文件：$peer"
                 fi
                 ;;
             "$overlay_prefix"Content/*.uexp)
                 peer="${dfile%.uexp}.uasset"
-                if is_indexed "$peer" && ! is_in_list "$peer" "$staged_del"; then
+                if is_indexed "$peer"; then
                     err "删除覆盖层 $dfile 时必须同时删除配对文件：$peer"
                 fi
                 ;;

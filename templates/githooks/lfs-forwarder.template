@@ -1,0 +1,18 @@
+#!/bin/sh
+# 由 ue4-collab 从 templates/githooks/lfs-forwarder.template 生成，请勿手改（修改模板后执行 sync）。
+# 作用：core.hooksPath 指向 .githooks 后，Git LFS 默认安装在 .git/hooks 的钩子不再生效，
+# 因此在这里把 {{LFS_HOOK}} 事件转发给 git lfs，避免 push 漏传 LFS 对象。
+REQUIRE_LFS="{{REQUIRE_LFS}}"
+# 项目未启用 Git LFS（gitGuard.requireLfs=false）时直接放行
+[ "$REQUIRE_LFS" = "1" ] || exit 0
+if ! command -v git-lfs >/dev/null 2>&1; then
+    for d in /opt/homebrew/bin /usr/local/bin; do
+        if [ -x "$d/git-lfs" ]; then
+            PATH="$PATH:$d"
+            export PATH
+            break
+        fi
+    done
+fi
+command -v git-lfs >/dev/null 2>&1 || { printf >&2 "\n%s\n\n" "This repository is configured for Git LFS but 'git-lfs' was not found on your path."; exit 2; }
+exec git lfs "{{LFS_HOOK}}" "$@"

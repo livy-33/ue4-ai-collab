@@ -27,7 +27,7 @@
 ## 2. 项目基线事实（可按项目实情维护）
 
 - **引擎基线**：UE `{{UE_VERSION}}`（每次构建前以目标引擎 `Engine/Build/Build.version` 核实真实版本与 Changelist；若项目使用带兼容补丁的专用可写引擎副本，不得误用官方原版引擎，也不得手改 `.modules` 的 BuildId 绕过兼容检查）。
-- **构建产物与 LFS**：根级 `Binaries/`、`Intermediate/`、`Saved/` 不入库；插件二进制、`.uasset`/`.umap`/贴图/音频/数据表受 Git LFS 管理，任何操作前确认文件不是 `version https://git-lfs.github.com/spec/v1` 未拉取指针。
+- **构建产物与 LFS**：根级 `Binaries/`、`Intermediate/`、`Saved/` 不入库；`gitGuard.requireLfs` 默认为 `true`，此时插件二进制、`.uasset`/`.umap`/贴图/音频/数据表受 Git LFS 管理。若项目完全不使用 LFS 并明确设为 `false`，跳过本文及配套规则、技能中的 LFS 专项操作。任何操作前确认文件不是 `version https://git-lfs.github.com/spec/v1` 未拉取指针。
 - **配置与补丁源**：项目配置见 `ue4-collab.config.json`；历史遗留批处理/旧 CI 脚本仅作参考，未核实路径和上传动作前**严禁直接执行**。
 - **诚实验证原则**：严禁把“编辑成功 / DLL 生成 / 静态语法检查通过”表述为“跨机器全量构建或真机运行通过”。已完成项与未执行项必须分列写明。
 
@@ -49,10 +49,10 @@
 - **保留他人/既有未提交改动**：操作前先检查 `git status --short`，严禁为图省事执行全仓 `git reset --hard`、`git clean -fdx` 或把历史副本整树覆盖回工作区。
 - **严禁 `git add .` 盲目全量暂存**：必须按路径精确暂存本次任务涉及的文件，提交前核对 `git status --short`、`git diff --stat` 与 `git lfs status`。
 - **严格区分源资产与派生/交付二进制**：
-  - `Content/` 源资产（`*.uasset`、`*.umap`、原始数据表等）是唯一真源，必须命中 `.gitattributes` 的 Git LFS 规则；
+  - `Content/` 源资产（`*.uasset`、`*.umap`、原始数据表等）是唯一真源，启用 LFS 时必须命中 `.gitattributes` 的 Git LFS 规则；
   - `Saved/`、`Intermediate/`、根级 `Binaries/`、`*.pak`/`*.apk`/`*.obb`/`*.aab`/`*.ipa`、`*.psd`、本地运行残留及签名私钥/凭据（`*.keystore`/`*.jks`/`*.p12`/`*.mobileprovision`/`.env`）**严禁入库**；
   - Cook 产物（`*.uexp`/`*.ubulk`）禁止反拷进 `Content/`；若项目存在经批准的固定覆盖层目录，必须成对维护 `.uasset`/`.uexp` 并同步提交对应 `Content/` 源资产。
-- **强制启用跨平台 `.githooks/`**：通过仓库脚本配置 `core.hooksPath = .githooks`（含 `pre-commit` 与 4 个 Git LFS 转发钩子，防止覆盖钩子路径导致 `git push` 漏传 LFS 对象）；常规提交禁止 `--no-verify`。
+- **强制启用跨平台 `.githooks/`**：通过仓库脚本配置 `core.hooksPath = .githooks`（含 `pre-commit` 与 4 个按项目配置启用的 Git LFS 转发钩子）；常规提交禁止 `--no-verify`。
 
 ### 3.4 跨平台热更、移动端存储与 UI 规范红线
 - **跨平台 Cook 严禁混用**：仅含未 Cook 原始数据表/本地化文件的 Pak 可按规范跨端共享；含 `.uasset`/`.uexp`/`.ubulk` 的 Pak 必须由同一源提交按目标平台（Win64 / Android ETC2·ASTC / iOS Metal）分别 Cook，绝不可跨端混装。

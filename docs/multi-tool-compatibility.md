@@ -1,44 +1,49 @@
-# 主流 AI 编程工具接入与兼容矩阵
+# 工具接入与钩子行为
 
-本框架以 **`AGENTS.md` + `.agents/`** 为唯一真源，通过轻量薄桥接层适配市面上主流 AI 开发工具。
+## 1. 套件为各工具生成的文件
 
-## 1. 能力支持矩阵
+所有项目都获得 `AGENTS.md`、`.agents/rules/` 和 `.agents/skills/`。下表列出启用对应工具及 Agent 钩子时套件写入的适配内容。工具实际加载哪些文件，还取决于客户端版本和项目设置。
 
-| 工具 | 常驻入口 | 按需规则发现 | Skills 目录 | 生命周期 Hooks | 本框架自动适配方式 |
-| --- | --- | --- | --- | --- | --- |
-| **OpenAI Codex** | `AGENTS.md`（层级向上发现） | 按 `AGENTS.md` 索引表按需读取 `.agents/rules/*.md` | `.agents/skills/*/SKILL.md`（原生读 `agents/openai.yaml`） | 依赖 `.githooks/` 机械兜底 | 原生零转换直接生效 |
-| **Claude Code** | `CLAUDE.md`（用 `@AGENTS.md` 引用） | `.claude/rules/` 或按 `AGENTS.md` 索引按需读 `.agents/rules/` | `.claude/skills/*/SKILL.md`（项目） / `~/.claude/skills/`（全局） | `.claude/settings.json`（`Stop` / `PreToolUse` / `SessionStart`） | `init` 自动生成 `CLAUDE.md`、`settings.json` 钩子片段并同步 `.claude/skills/` |
-| **Antigravity (AGY)** | `AGENTS.md`（单文件硬上限 `24,000 B`） | 原生支持 `.agents/rules/*.md`（`trigger: model_decision`） | `.agents/skills/*/SKILL.md`（项目） / `~/.gemini/config/skills/`（全局） | `.agents/hooks.json`（`Stop` / `PreToolUse` / `SessionStart`） | 原生发现，CLI `doctor` 强制巡检 `< 24 KB` 上限 |
-| **Cursor** | `.cursor/rules/*.mdc` + 支持 `AGENTS.md` | `.cursor/rules/` 或按索引读取 `.agents/rules/` | 按需遵循 `SKILL.md` | 依赖 `.githooks/` | `init` 生成 `alwaysApply: true` 的薄桥接 `.mdc` |
-| **GitHub Copilot** | `.github/copilot-instructions.md`（新版本亦支持 `AGENTS.md`） | 按指引按需读取 `.agents/rules/` | 按需遵循 `SKILL.md` | 依赖 `.githooks/` | `init` 生成薄桥接 `copilot-instructions.md` |
+| 工具标识 | 项目入口 | 项目 Skills | 套件注册的 Agent 事件 |
+| --- | --- | --- | --- |
+| `codex` | `AGENTS.md` | `.agents/skills/` | 无 |
+| `claude` | `CLAUDE.md` 通过 `@AGENTS.md` 引用根入口 | `.claude/skills/` 副本 | `.claude/settings.json` 中的 `SessionStart`、`PreToolUse`、`Stop` |
+| `agy` | `AGENTS.md` 和 `.agents/rules/` | `.agents/skills/` | `.agents/hooks.json` 中的 `SessionStart`、`Stop` |
+| `cursor` | `.cursor/rules/ue4-collab.mdc` | 按入口指引读取 | 无 |
+| `copilot` | `.github/copilot-instructions.md` | 按入口指引读取 | 无 |
 
-## 2. 跨工具关键差异与规避策略
+Claude Code 的命令使用 `$CLAUDE_PROJECT_DIR` 定位脚本。升级时 CLI 会合并钩子配置，替换旧版的相对路径调用，保留其他设置和无关钩子。若原有 `CLAUDE.md` 与模板冲突，需确认其已包含 `@AGENTS.md`。参见[迁移指南](migration-from-legacy.md)。
 
-### 2.1 规则文件体积上限（24 KB 陷阱）
-- Antigravity 会对超过 **24,000 bytes** 的规则文件按行截断尾部内容；若把重要红线写在文件末尾，AI 会完全看不到。
-- **对策**：根 `AGENTS.md` 严格控制在 **12 KB 以内**，每份 `.agents/rules/*.md` 严格控制在 **20 KB 以内**；每次修改规范后运行 `ue4-collab doctor` 自动校验字节数。
+## 2. 会话内的检查
 
-### 2.2 Claude Code 与 `AGENTS.md` 的桥接
-- Claude Code 默认加载 `CLAUDE.md` 而不是 `AGENTS.md`。
-- **对策**：`init` 生成的 `CLAUDE.md` 首行使用 `@AGENTS.md`（Claude Code 原生文件导入语法），让 Claude 自动载入同一份真源，避免手动同步两份大文档。
+### 执行前确认及拒绝
 
-### 2.3 双协议 Agent Hooks（AGY vs Claude Code）
-- Antigravity 与 Claude Code 都支持 `Stop` 生命周期钩子，但输入/输出 JSON 字段略有差异：
-  - **AGY**：输入包含 `terminationReason`、`continuationActive`、`artifactDirectoryPath`、`workspacePaths`；阻止结束返回 `{"decision":"continue","reason":"..."}`，放行返回 `{"decision":"allow"}`。
-  - **Claude Code**：输入包含 `hook_event_name`、`stop_hook_active`、`session_id`、`cwd`；阻止结束返回 `{"decision":"block","reason":"..."}`，放行返回 `{}`（退出码 0）。
-- **对策**：本框架提供的 `.agents/hooks/check-deferred-build.mjs` 自动检测 stdin JSON 的字段特征（`stop_hook_active` / `hook_event_name` vs `terminationReason` / `continuationActive`），同一份脚本同时服务 AGY 和 Claude Code，且内置防循环去重与 fail-open 保护（任何异常均静默放行，不阻塞正常开发）。
+Claude Code 的 `PreToolUse` 钩子匹配 Bash 和 PowerShell。脚本读取 `tool_input.command`，识别常见的引号、命令连接符和部分包装程序。一条命令命中多个规则时采用最严格的结果。
 
-### 2.4 Skills 同步策略
-- `.agents/skills/` 是 Codex 与 AGY 的原生路径；Claude Code 默认扫描 `.claude/skills/`。
-- `ue4-collab init` / `sync` 在包含 `claude` 目标时，会自动将 `.agents/skills/` 同步复制到 `.claude/skills/`（避免 Windows 无管理员权限创建符号链接失败，也确保 Git 跨平台检出一致）。
-- 若开发者个人希望在所有项目全局启用通用技能，可执行：
-  ```bash
-  node ./bin/ue4-collab.mjs install-skills --tools agy,claude,codex --scope global
-  ```
-  对应默认全局路径：
-  - **AGY**：`~/.gemini/config/skills/`
-  - **Claude Code**：`~/.claude/skills/`
-  - **Codex**：`~/.codex/skills/`
+| 结果 | 命令示例 |
+| --- | --- |
+| `deny`，拒绝 | `git add .`、`git add -A`、`git commit -n`、`git push --no-verify`、`taskkill /F /IM UE4Editor.exe` |
+| `ask`，请求确认 | 引擎 `BatchFiles/Build.bat`、`UnrealBuildTool`、`RunUAT`、`UE4Editor-Cmd -run=Cook`、`git reset --hard`、`git clean -f` |
+| 不干预 | `git status`、`git add -- Source/Demo/Foo.cpp` |
 
-### 2.5 最低公共分母：`.githooks/`
-无论团队成员使用的是哪一款 AI 工具（哪怕未来换成新工具，或是人工操作），只要按规范执行一次 `.githooks` 安装，所有提交都会经过同一套 POSIX `pre-commit` 与 Git LFS 转发钩子检查，从底层彻底杜绝脏提交和大文件漏传。
+变量展开、外部脚本和间接调用可能无法识别，脚本内部异常时默认放行。该检查用于减少误操作，不能提供安全隔离。若需要临时关闭命令检查，请在**启动 Claude Code 的父进程**中设置环境变量 `UE4_COLLAB_GUARD=off`。取消变量并重启客户端即可恢复。该开关不影响其他 Agent 事件和 Git 钩子。
+
+### 规则体积与编译提醒
+
+- `SessionStart` 检查 `AGENTS.md` 和 `.agents/rules/*.md`。默认超过 20,000 字节提醒，超过 24,000 字节警告。可用 `hooks.ruleBudgetWarnBytes`、`hooks.ruleBudgetMaxBytes` 配置。修改上限后需执行 `sync` 更新 Git 钩子。另有 `doctor` 对入口文件超过 12,000 字节提前提醒。
+- `Stop` 从 Git 根目录检查 `Source/` 下已修改和未跟踪的源码，支持中文、空格和子目录会话。它对比当前宿主的 `Binaries/Win64`、`Binaries/Mac` 或 `Binaries/Linux` 下最近更新的编辑器模块，包含带数字后缀的热重载产物。找不到模块时，相关改动会列入待编译清单。时间戳只能用于估计，单个模块更新可能掩盖其他模块的改动，实际编译结果仍需从构建日志核实。
+- 同一会话的重复提醒通过独立状态文件去重。钩子不会自动启动编译或持有跨会话锁。将 `hooks.deferredBuild` 设为 `false` 可关闭收尾提醒。需要提醒时，Claude Code 收到 `block`，AGY 收到 `continue`。正常结束时分别返回 `{}` 和 `{"decision":"allow"}`。
+
+## 3. 项目和全局 Skills
+
+项目中的两份 Skills 都由套件的 `skills/` 生成。选择 `claude` 后，`doctor --target` 会比较 `.agents/skills/` 与 `.claude/skills/` 内的文件名、内容摘要，报告单边缺失或被修改的文件。若存在本地修改，先核对差异再同步。
+
+只安装 Skills 时可用 `install-skills --scope project --target <项目路径>`，或用 `install-skills --scope global` 安装到个人目录。默认安装目标为 `~/.codex/skills/`、`~/.claude/skills/` 和 `~/.gemini/config/skills/`。用 `--tools` 选择对应工具。项目安装共用项目清单，全局安装在各目录维护 `.ue4-collab-skills-manifest.json`。两者都支持 `--dry-run` 和冲突保护。
+
+## 4. Git 与覆盖层检查
+
+本地 Git 钩子独立于 AI 客户端。安装后可用 `sh .githooks/install-githooks.sh --check-only` 或 PowerShell 脚本的 `-CheckOnly` 检查本机配置。未安装或绕过本地钩子时，仓库仍需依靠评审和服务端检查。
+
+- `gitGuard.requireLfs` 默认为 `true`。提交时批量检查二进制资产的 LFS 跟踪属性、暂存对象和工作区残留指针。四个事件转发脚本共用 `lfs-forwarder.template`。设为 `false` 并运行 `sync` 后，安装脚本、提交检查和事件转发均跳过 LFS 部分。
+- `gitGuard.overlayDir` 为空时禁止提交 `.uexp` 和 `.ubulk`。设置后，只允许在该目录内提交这些产物。以 `Packaging/Overlay` 和项目 `Demo` 为例，`Packaging/Overlay/Demo/Content/Items/A.uasset` 必须有同目录的 `A.uexp` 和对应的 `Content/Items/A.uasset` 源文件。删除时同样要检查是否遗留孤立文件。
+- 覆盖层中的 `BluePrints/UI/`、`*_WB.uasset` 和 `*_WB.uexp` 受内置规则限制。目前模板直接定义这些匹配式，单独编辑配置中的模式数组不会改写校验逻辑。
