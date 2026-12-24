@@ -31,7 +31,7 @@ Claude Code 的 `PreToolUse` 钩子匹配 Bash 和 PowerShell。脚本读取 `to
 ### 规则体积与编译提醒
 
 - `SessionStart` 检查 `AGENTS.md` 和 `.agents/rules/*.md`。默认超过 20,000 字节提醒，超过 24,000 字节警告。可用 `hooks.ruleBudgetWarnBytes`、`hooks.ruleBudgetMaxBytes` 配置。修改上限后需执行 `sync` 更新 Git 钩子。另有 `doctor` 对入口文件超过 12,000 字节提前提醒。
-- `Stop` 从 Git 根目录检查 `Source/` 下已修改和未跟踪的源码，支持中文、空格和子目录会话。它对比当前宿主的 `Binaries/Win64`、`Binaries/Mac` 或 `Binaries/Linux` 下最近更新的编辑器模块，包含带数字后缀的热重载产物。找不到模块时，相关改动会列入待编译清单。时间戳只能用于估计，单个模块更新可能掩盖其他模块的改动，实际编译结果仍需从构建日志核实。
+- `Stop` 从 Git 根目录检查 `Source/` 下已修改和未跟踪的源码，支持中文、空格和子目录会话。它对比当前宿主 `Binaries/Win64`、`Binaries/Mac` 或 `Binaries/Linux` 下最近更新的编辑器模块（含带数字后缀的热重载产物）、目标平台产物（当 `platforms` 或 `defaultBuildPlatform` 包含 `Android` 时自动涵盖 `Binaries/Android/*.so`）及 `hooks.deferredBuildBinaries` 中登记的额外产物路径。找不到任何产物时，相关改动会列入待编译清单；当 `defaultBuildPlatform` 非 `HostEditor` 时，提醒文案也会提示宿主编辑器仅按需编译并优先读取对应平台的 `uhtmanifest`。时间戳只能用于估计，单个模块更新可能掩盖其他模块的改动，实际编译结果仍需从构建日志核实。
 - 同一会话的重复提醒通过独立状态文件去重。钩子不会自动启动编译或持有跨会话锁。将 `hooks.deferredBuild` 设为 `false` 可关闭收尾提醒。需要提醒时，Claude Code 收到 `block`，AGY 收到 `continue`。正常结束时分别返回 `{}` 和 `{"decision":"allow"}`。
 
 ## 3. 项目和全局 Skills

@@ -25,7 +25,7 @@ node ./bin/ue4-collab.mjs init --target "E:/Projects/MyUE4Game" --dry-run
 node ./bin/ue4-collab.mjs init --target "E:/Projects/MyUE4Game"
 ```
 
-`init` 默认从根目录的 `.uproject` 推断项目名，使用 UE 4.27.2，并生成全部工具入口和两类钩子。可用 `--name`、`--ue`、`--module`、`--editor-target`、`--overlay-dir` 或 `--tools codex,claude` 指定项目参数。运行 `node ./bin/ue4-collab.mjs --help` 查看选项。
+`init` 默认从根目录的 `.uproject` 推断项目名，使用 UE 4.27.2，并生成全部工具入口和两类钩子。可用 `--name`、`--ue`、`--module`、`--editor-target`、`--default-platform`、`--overlay-dir` 或 `--tools codex,claude` 指定项目参数。运行 `node ./bin/ue4-collab.mjs --help` 查看选项。
 
 ### 在目标项目中启用 Git 钩子
 

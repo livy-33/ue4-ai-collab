@@ -4,7 +4,7 @@
 
 > **跨工具提示**：本文件是 Codex、Antigravity（AGY）、Claude Code（经 `CLAUDE.md` 导入）、Cursor 与 Copilot 的**唯一真源（Single Source of Truth）**。修改通用规范请只修改本文件与 `.agents/`，勿在其他桥接文件中复制粘贴正文。
 
-先按用户要求明确：宿主系统、目标平台、架构、构建配置（Development / Shipping）及验收范围（原生编译 / 启动包 / 全量 Cook / 真机运行）。未指定时默认目标为当前宿主平台的 `{{EDITOR_TARGET}} / Development`，项目入口为 `{{UPROJECT_FILE}}`。
+先按用户要求明确：宿主系统、目标平台、架构、构建配置（Development / Shipping）及验收范围（原生编译 / 启动包 / 全量 Cook / 真机运行）。未指定时默认目标为{{DEFAULT_BUILD_TARGET_DESC}}，项目入口为 `{{UPROJECT_FILE}}`。
 
 ---
 
@@ -36,9 +36,9 @@
 ## 3. 团队防冲突全局红线（所有会话无条件遵守）
 
 ### 3.1 多会话并行开发与「先改码、待确认再统一增量编译」
-- **禁止擅自自动启动 `UnrealBuildTool`**：完成 C++ 修改后，除非用户本轮明确指令“立即编译/打包”，否则**不得自动触发 UBT 编译**。应先汇报本次改动的 C++ 文件清单与影响面，等待用户汇总多会话修改并确认后再统一做一次增量编译（避免多会话抢 UBT 锁或互相清空 PCH 触发百余文件全量重编）。
-- **编译前必检 4 项参数一致性**：每次执行 UBT 前，必须先核对 `Intermediate/Build/.../*.uhtmanifest` 的 `RootLocalPath`，并确保与本机缓存完全一致的四项参数不漂移：① 引擎根目录（且已打完必需补丁、UBT 已重建）；② 编译器工具链路径；③ 调试信息开关（如 `-NoDebugInfo` 不得随意切换）；④ 固定共享 `BuildConfiguration.xml` 用户目录（避免每次新建临时目录触发全量 Makefile 与 include 扫描）。
-- **保护高频公共头文件与构建模板**：尽量避免在每次小功能改动时修改被全模块广泛包含的公共头文件（如全局 UI 枚举、核心基类头），优先采用路径注册或末尾预留枚举以保持分钟级增量编译。若 `.uproject` 的 `PreBuildSteps` 会覆盖 `*.Build.cs`（注意 UBT 按**宿主平台**选取 `PreBuildSteps`），修改构建规则必须同步模板文件。
+- **禁止擅自自动启动 `UnrealBuildTool`**：完成 C++ 修改后，除非用户本轮明确指令“立即编译/打包”，否则**不得自动触发 UBT 编译**。应先汇报本次改动的 C++ 文件清单与影响面，等待用户汇总多会话修改并确认目标平台后再统一做一次增量编译（避免多会话抢 UBT 锁、无效编译非目标平台或互相清空 PCH 触发百余文件全量重编）。
+- **编译前必检 5 项参数一致性与防洗牌配置**：每次执行 UBT 前，必须先核对 `Intermediate/Build/.../*.uhtmanifest` 的 `RootLocalPath`，并确保与本机缓存完全一致的五项参数不漂移：① 引擎根目录（且已打完必需补丁、UBT 已重建）；② 编译器工具链路径；③ 调试信息开关（如 `-NoDebugInfo` 不得随意切换）；④ 固定共享 `BuildConfiguration.xml` 用户目录，并配置 `<bUseAdaptiveUnityBuild>false</bUseAdaptiveUnityBuild>` 防止 `git commit` 后合并块大洗牌；⑤ 固定持久化 `TEMP`/`TMP`/`TMPDIR`（防止 AI 宿主临时目录清理后 `Makefile.ubt` 缓存失效引发 `cl.exe D8050`/`C1083`），日常增量不随意传 `-NoUBTMakefiles`。
+- **高扇出头文件改前预警与构建模板保护**：修改 `.h` 或公共 `.inl` 前，须先检索其 `#include` 影响范围（重点关注 PCH、全局枚举、高频基类/Manager 及会触发 UHT 重生成 `.generated.h` 并级联重编的 `UCLASS`/`USTRUCT`/`UPROPERTY`/`UFUNCTION` 改动）；一旦确认关联多个 `.cpp`，**动手前必须先向用户预警大范围重编耗时，并优先给出低影响替代方案（收敛到单 `.cpp`、前向声明、路径注册/预留枚举），待确认后再改**。若 `.uproject` 的 `PreBuildSteps` 会覆盖 `*.Build.cs`（UBT 按**宿主平台**选取），修改构建规则必须同步模板文件。
 
 ### 3.2 多副本工作区核验与 `UE4Editor` 进程锁保护
 - 操作、保存资产、Cook 或验收前，先记录当前仓库绝对路径、分支、`HEAD` 及 `git status --short`。

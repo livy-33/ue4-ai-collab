@@ -33,6 +33,7 @@ const SKILLS_DIR = path.join(KIT_ROOT, 'skills');
 const VERSION = JSON.parse(fs.readFileSync(path.join(KIT_ROOT, 'package.json'), 'utf8')).version;
 
 const ALL_TOOLS = ['codex', 'claude', 'agy', 'cursor', 'copilot'];
+const DEFAULT_BUILD_PLATFORMS = ['HostEditor', 'Win64', 'Android', 'IOS', 'Mac', 'Linux'];
 const LFS_FORWARD_HOOKS = ['post-checkout', 'post-commit', 'post-merge', 'pre-push'];
 const POSIX_HOOK_FILES = ['pre-commit', ...LFS_FORWARD_HOOKS, 'install-githooks.sh'];
 const AGENT_HOOK_FILES = [
@@ -56,7 +57,7 @@ const CUSTOM_BLOCK_RE =
 // 各命令允许的参数白名单：values 需要取值，flags 为布尔开关
 const COMMAND_OPTIONS = {
   init: {
-    values: ['target', 'name', 'ue', 'module', 'editor-target', 'overlay-dir', 'tools'],
+    values: ['target', 'name', 'ue', 'module', 'editor-target', 'default-platform', 'overlay-dir', 'tools'],
     flags: ['with-githooks', 'no-githooks', 'with-agent-hooks', 'no-agent-hooks', 'dry-run', 'force'],
   },
   sync: {
@@ -89,6 +90,7 @@ init / sync 常用选项:
   --ue <version>          UE4 版本号（默认: 4.27.2）
   --module <ModuleName>   主 C++ 模块名（默认同 --name）
   --editor-target <Name>  Editor 编译目标名（默认: <name>Editor）
+  --default-platform <P>  默认日常构建/预览平台: HostEditor(默认)、Win64、Android、IOS、Mac、Linux
   --overlay-dir <relDir>  可选固定覆盖层相对路径（例如 Packaging/CurrentOverlay，默认空）
   --tools <list>          目标 AI 工具: all 或逗号分隔 (codex,claude,agy,cursor,copilot)，默认 all
   --with-githooks         同时注入跨平台 POSIX .githooks 与 LFS 转发钩子（init 默认开启）
@@ -169,6 +171,34 @@ function parseTools(raw, fallback = ALL_TOOLS) {
     }
   }
   return parsed.length > 0 ? [...new Set(parsed)] : [...fallback];
+}
+
+function parseDefaultBuildPlatform(raw, fallback = 'HostEditor') {
+  if (!raw) return fallback;
+  const key = String(raw).trim().toLowerCase();
+  const matched = DEFAULT_BUILD_PLATFORMS.find((p) => p.toLowerCase() === key);
+  if (!matched) {
+    throw new Error(`不支持的默认构建平台 "${raw}"，可选值: ${DEFAULT_BUILD_PLATFORMS.join(', ')}`);
+  }
+  return matched;
+}
+
+function validateRelativePathList(list, fieldName) {
+  if (list === undefined) return;
+  if (!Array.isArray(list)) throw new Error(`配置中的 ${fieldName} 必须是相对路径字符串数组`);
+  for (const item of list) {
+    if (typeof item !== 'string' || !item.trim()) {
+      throw new Error(`配置中的 ${fieldName} 不能包含空路径`);
+    }
+    const norm = item.replace(/\\/g, '/');
+    if (
+      /[\x00-\x1f]/.test(norm) ||
+      /^(?:\/|[a-z]:)/i.test(norm) ||
+      /(?:^|\/)\.\.(?:\/|$)/.test(norm)
+    ) {
+      throw new Error(`配置中的 ${fieldName} 包含非法或越界路径: ${item}`);
+    }
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -528,10 +558,22 @@ function buildVarsFromConfig(cfg) {
   for (const key of ['projectName', 'primaryModule', 'editorTarget', 'uprojectFile', 'ueVersion']) {
     if (key in cfg && (typeof cfg[key] !== 'string' || !cfg[key].trim())) throw new Error(`配置中的 ${key} 必须是非空字符串`);
   }
+  if (cfg.defaultBuildPlatform !== undefined && !DEFAULT_BUILD_PLATFORMS.includes(cfg.defaultBuildPlatform)) {
+    throw new Error(
+      `配置中的 defaultBuildPlatform 必须是以下值之一: ${DEFAULT_BUILD_PLATFORMS.join(', ')}`
+    );
+  }
+  validateRelativePathList(cfg.uhtManifests, 'uhtManifests');
+  validateRelativePathList(cfg.hooks?.deferredBuildBinaries, 'hooks.deferredBuildBinaries');
   const projectName = cfg.projectName || 'MyUE4Project';
   const primaryModule = cfg.primaryModule || projectName;
   const editorTarget = cfg.editorTarget || `${projectName}Editor`;
   const uprojectFile = cfg.uprojectFile || `${projectName}.uproject`;
+  const defaultBuildPlatform = cfg.defaultBuildPlatform || 'HostEditor';
+  const defaultBuildTargetDesc =
+    defaultBuildPlatform === 'HostEditor'
+      ? `当前宿主平台的 \`${editorTarget} / Development\``
+      : `\`${defaultBuildPlatform} / Development\`（宿主编辑器 \`${editorTarget}\` 默认不编译，仅在本机/网络调试、PIE/蓝图调整或 C++ 反射改动导致 Cook 需刷新宿主模块时按需编译）`;
   const rawOverlay = cfg.gitGuard?.overlayDir ?? '';
   if (typeof rawOverlay !== 'string' || /^[\\/]/.test(rawOverlay)) throw new Error('overlayDir 必须是相对路径');
   const overlayDir = rawOverlay.replace(/\\/g, '/').replace(/\/+$/, '').replace(/^\.\//, '');
@@ -546,6 +588,8 @@ function buildVarsFromConfig(cfg) {
     PROJECT_NAME_LOWER: projectName.toLowerCase().replace(/[^a-z0-9]+/g, '_'),
     UPROJECT_FILE: uprojectFile,
     UE_VERSION: cfg.ueVersion || '4.27.2',
+    DEFAULT_BUILD_PLATFORM: defaultBuildPlatform,
+    DEFAULT_BUILD_TARGET_DESC: defaultBuildTargetDesc,
     PRIMARY_MODULE: primaryModule,
     EDITOR_TARGET: editorTarget,
     OVERLAY_DIR: overlayDir,
@@ -716,11 +760,13 @@ function cmdInit(opts) {
 
   const detectedName = detectProjectName(targetDir);
   const projectName = String(opts.name || detectedName || path.basename(targetDir));
+  const defaultBuildPlatform = parseDefaultBuildPlatform(opts['default-platform'], 'HostEditor');
   const cfg = renderConfigTemplate({
     PROJECT_NAME: projectName,
     PROJECT_NAME_LOWER: projectName.toLowerCase().replace(/[^a-z0-9]+/g, '_'),
     UPROJECT_FILE: `${projectName}.uproject`,
     UE_VERSION: String(opts.ue || '4.27.2'),
+    DEFAULT_BUILD_PLATFORM: defaultBuildPlatform,
     PRIMARY_MODULE: String(opts.module || projectName),
     EDITOR_TARGET: String(opts['editor-target'] || `${projectName}Editor`),
   });

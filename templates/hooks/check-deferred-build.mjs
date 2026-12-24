@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // 跨工具 UE4 Stop 钩子（同时兼容 Antigravity 与 Claude Code）。
-// 一轮对话结束时，若 Source/ 下存在尚未编入编辑器二进制的 C++ 改动，
+// 一轮对话结束时，若 Source/ 下存在尚未编入最新目标产物的 C++ 改动，
 // 提醒 agent 不要自动启动 UnrealBuildTool，而是列出待编译文件，等待用户确认后统一增量编译。
 //
 // 设计约束：
@@ -18,6 +18,8 @@ import { detectProtocol, loadConfig, readStdinJson, resolveRepoRoot } from './ho
 const CPP_EXT_RE = /\.(cpp|h|hpp|inl|c|cc|mm|cs)$/i;
 // 项目模块的编辑器二进制：含热重载产生的数字后缀（如 UE4Editor-MyGame-0042.dll）
 const EDITOR_BIN_RE = /^(?:lib)?(UE4Editor|UnrealEditor)-.+\.(dll|dylib|so)$/i;
+// Android 目标模块产物（如 MyGame-armv7-es2.so / MyGame-arm64-es2.so / libUE4.so）
+const ANDROID_BIN_RE = /\.so$/i;
 const STATE_TTL_MS = 7 * 24 * 3600 * 1000;
 
 function emitAllow(protocol) {
@@ -35,18 +37,20 @@ function hostBinariesPlatform() {
   return 'Linux';
 }
 
-/**
- * 取当前宿主平台下最近一次编译出的编辑器模块二进制 mtime。
- * 多模块项目由 UBT 在同一次构建中一起产出，取最大值即可近似「上次编译时间」。
- * 找不到任何二进制时返回 0（视为从未编译，所有改动都待编译）。
- */
-function latestEditorBinaryMtime(repoRoot, cfg) {
-  const platform = hostBinariesPlatform();
-  const dir = path.join(repoRoot, 'Binaries', platform);
+function resolveSafeRelPath(repoRoot, relPath) {
+  if (typeof relPath !== 'string' || !relPath.trim()) return null;
+  const norm = relPath.replace(/\\/g, '/');
+  if (/[\x00-\x1f]/.test(norm) || /^(?:\/|[a-z]:)/i.test(norm) || /(?:^|\/)\.\.(?:\/|$)/.test(norm)) {
+    return null;
+  }
+  return path.join(repoRoot, ...norm.split('/'));
+}
+
+function scanDirLatestMtime(dir, pattern) {
   let latest = 0;
   try {
     for (const name of fs.readdirSync(dir)) {
-      if (!EDITOR_BIN_RE.test(name)) continue;
+      if (!pattern.test(name)) continue;
       try {
         latest = Math.max(latest, fs.statSync(path.join(dir, name)).mtimeMs);
       } catch {
@@ -56,14 +60,48 @@ function latestEditorBinaryMtime(repoRoot, cfg) {
   } catch {
     // 目录不存在
   }
+  return latest;
+}
+
+/**
+ * 取最近一次编译产出的模块二进制 mtime（跨宿主编辑器与配置的目标平台产物）。
+ * 移动优先项目日常可只编译 Android .so 而不编 Win64 Editor DLL，取各候选产物的最大 mtime
+ * 可避免因未编宿主编辑器而误报催编。找不到任何二进制时返回 0（视为从未编译）。
+ */
+function latestBuiltBinaryMtime(repoRoot, cfg) {
+  const hostPlatform = hostBinariesPlatform();
+  let latest = scanDirLatestMtime(path.join(repoRoot, 'Binaries', hostPlatform), EDITOR_BIN_RE);
+
   // 兼容旧配置：显式配置的 Win64 DLL 仍参与比较
-  if (platform === 'Win64' && cfg.win64EditorDll) {
-    try {
-      latest = Math.max(latest, fs.statSync(path.join(repoRoot, cfg.win64EditorDll)).mtimeMs);
-    } catch {
-      // 忽略
+  if (hostPlatform === 'Win64' && cfg.win64EditorDll) {
+    const abs = resolveSafeRelPath(repoRoot, cfg.win64EditorDll);
+    if (abs) {
+      try {
+        latest = Math.max(latest, fs.statSync(abs).mtimeMs);
+      } catch {
+        // 忽略
+      }
     }
   }
+
+  // Android 产物参与比较（当默认目标为 Android 或 platforms 包含 Android）
+  const platforms = Array.isArray(cfg.platforms) ? cfg.platforms : [];
+  if (cfg.defaultBuildPlatform === 'Android' || platforms.includes('Android')) {
+    latest = Math.max(latest, scanDirLatestMtime(path.join(repoRoot, 'Binaries', 'Android'), ANDROID_BIN_RE));
+  }
+
+  // 允许项目在 hooks.deferredBuildBinaries 中登记额外目标产物相对路径（如独立游戏/服务端/iOS 产物）
+  const extraBinaries = Array.isArray(cfg.hooks?.deferredBuildBinaries) ? cfg.hooks.deferredBuildBinaries : [];
+  for (const rel of extraBinaries) {
+    const abs = resolveSafeRelPath(repoRoot, rel);
+    if (!abs) continue;
+    try {
+      latest = Math.max(latest, fs.statSync(abs).mtimeMs);
+    } catch {
+      // 忽略缺失文件
+    }
+  }
+
   return latest;
 }
 
@@ -97,7 +135,7 @@ function getModifiedCppFiles(repoRoot, cfg) {
     return [];
   }
 
-  const binMtimeMs = latestEditorBinaryMtime(repoRoot, cfg);
+  const binMtimeMs = latestBuiltBinaryMtime(repoRoot, cfg);
   const uncompiled = [];
   for (const relPath of parsePorcelainZ(out)) {
     if (!CPP_EXT_RE.test(relPath)) continue;
@@ -116,14 +154,43 @@ function getModifiedCppFiles(repoRoot, cfg) {
   return uncompiled;
 }
 
-function readCachedEngineRoot(repoRoot, manifestRelPath) {
-  if (!manifestRelPath) return '';
-  try {
-    const parsed = JSON.parse(fs.readFileSync(path.join(repoRoot, manifestRelPath), 'utf8'));
-    return parsed && typeof parsed.RootLocalPath === 'string' ? parsed.RootLocalPath : '';
-  } catch {
-    return '';
+function readCachedEngineRoot(repoRoot, cfg) {
+  const defaultPlat = cfg.defaultBuildPlatform || 'HostEditor';
+  const configured = Array.isArray(cfg.uhtManifests) ? cfg.uhtManifests.filter((p) => typeof p === 'string') : [];
+  const candidates = [];
+
+  // 非 HostEditor（例如 Android）优先检查对应平台的 uhtmanifest
+  if (defaultPlat !== 'HostEditor') {
+    for (const p of configured) {
+      if (p.replace(/\\/g, '/').includes(`/${defaultPlat}/`)) candidates.push(p);
+    }
+    const targetName = cfg.primaryModule || cfg.projectName || '';
+    if (targetName) {
+      candidates.push(`Intermediate/Build/${defaultPlat}/${targetName}/Development/${targetName}.uhtmanifest`);
+    }
   }
+
+  for (const p of configured) candidates.push(p);
+  if (typeof cfg.win64UhtManifest === 'string' && cfg.win64UhtManifest) {
+    candidates.push(cfg.win64UhtManifest);
+  }
+
+  const seen = new Set();
+  for (const rel of candidates) {
+    if (!rel || seen.has(rel)) continue;
+    seen.add(rel);
+    const abs = resolveSafeRelPath(repoRoot, rel);
+    if (!abs) continue;
+    try {
+      const parsed = JSON.parse(fs.readFileSync(abs, 'utf8'));
+      if (parsed && typeof parsed.RootLocalPath === 'string' && parsed.RootLocalPath) {
+        return parsed.RootLocalPath;
+      }
+    } catch {
+      // 尝试下一个清单
+    }
+  }
+  return '';
 }
 
 // ---------- 防重复提醒状态：每会话一个文件 + 原子写入 + 过期清理 ----------
@@ -209,15 +276,22 @@ function main(input, protocol) {
     .join(', ');
   const extraCount =
     uncompiled.length > 6 ? ` 等共 ${uncompiled.length} 个文件` : `（共 ${uncompiled.length} 个文件）`;
-  const cachedEngine = readCachedEngineRoot(repoRoot, cfg.win64UhtManifest || '');
+  const cachedEngine = readCachedEngineRoot(repoRoot, cfg);
   const engineHint = cachedEngine ? `，当前缓存引擎为 ${cachedEngine}` : '';
+  const defaultPlat = cfg.defaultBuildPlatform || 'HostEditor';
+  const targetNote =
+    defaultPlat !== 'HostEditor'
+      ? `2) 本项目默认构建目标为 ${defaultPlat}，宿主编辑器仅在调试、PIE/蓝图调整或 Cook 需刷新宿主模块时按需编译；`
+      : '';
+  const stepList = defaultPlat !== 'HostEditor' ? '3)' : '2)';
 
   emitRemind(
     protocol,
-    `检测到工作区存在尚未编入编辑器二进制的 C++ 源码改动：${previewList}${extraCount}${engineHint}。` +
+    `检测到工作区存在尚未编入最新编译产物的 C++ 源码改动：${previewList}${extraCount}${engineHint}。` +
       `按 UE4 团队「先改码、待确认再统一增量编译」防冲突规范：` +
       `1) 切勿自动启动 UnrealBuildTool（避免多会话抢锁或参数漂移清空 PCH 触发全量重编）；` +
-      `2) 请在回复中列出待编译的 C++ 文件清单，等待用户汇总多会话修改并确认后，再复用同一套锁定参数（同引擎路径 + 同编译器路径 + 不切换 -NoDebugInfo + 固定共享 UBT 配置目录）统一执行一次增量总编译。` +
+      targetNote +
+      `${stepList} 请在回复中列出待编译的 C++ 文件清单，等待用户汇总多会话修改并确认后，再复用同一套五项锁定参数（同引擎路径 + 同编译器路径 + 不切换 -NoDebugInfo + 固定共享 UBT 配置目录并关闭自适应 Unity + 固定持久化 TEMP/TMP）统一执行一次增量总编译。` +
       `若你已在回复中说明待编译清单并等待确认，简要确认后即可结束。`
   );
 }

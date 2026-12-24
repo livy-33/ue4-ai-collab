@@ -28,7 +28,7 @@
 
 ## 3. UE4 工作流
 
-- **并行开发与构建**。修改 C++ 后汇总待编译文件，确认后统一执行增量编译。核对引擎根目录、编译器路径、调试信息开关和共享 UBT 配置目录。若 `PreBuildSteps` 会复制 `*.Build.cs`，同时检查源模板。运行编辑器时核实进程对应的 `.uproject`，避免把另一个副本的结果当作当前项目验收。参见[多会话协作](../templates/rules/multi-session-collab.md)及 [Win64](../templates/rules/build-win64.md)、[Android](../templates/rules/build-android.md)、[iOS](../templates/rules/build-ios.md) 规则。
+- **并行开发与构建**。修改高扇出头文件前先检索 `#include` 影响面并向用户预警；修改 C++ 后汇总待编译文件，确认目标平台后再统一执行增量编译（支持通过 `defaultBuildPlatform` 将默认构建目标设为移动端、宿主编辑器按需编译）。核对引擎根目录、编译器路径、调试信息开关、共享 UBT 配置目录（建议关闭自适应 Unity）与固定持久化 `TEMP`/`TMP`。若 `PreBuildSteps` 会复制 `*.Build.cs`，同时检查源模板。运行编辑器时核实进程对应的 `.uproject`，避免把另一个副本的结果当作当前项目验收。参见[多会话协作](../templates/rules/multi-session-collab.md)及 [Win64](../templates/rules/build-win64.md)、[Android](../templates/rules/build-android.md)、[iOS](../templates/rules/build-ios.md) 规则。
 - **源资产与热更**。区分 `Content/` 源资产、内置覆盖层和交付包。按目标平台分别 Cook，纯原始表数据包可按项目规则评估跨端复用。交付前检查 Pak 的完整性、挂载点、文件清单和解包内容。参见[热更与覆盖层](../templates/rules/assets-hotfix-pak.md)、[策划表同步](../templates/rules/data-table-sync.md)和 [UI 与字体](../templates/rules/ui-and-fonts.md)。
 - **验收与交接**。分开记录开发提交、发布候选和线上发布。明确写出实际运行的静态检查、编译、打包与真机测试，以及待验证项。参见[排错与交接](../templates/rules/troubleshooting-and-handoff.md)。
 

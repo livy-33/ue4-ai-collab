@@ -3,10 +3,15 @@
   "projectName": "{{PROJECT_NAME}}",
   "uprojectFile": "{{UPROJECT_FILE}}",
   "ueVersion": "{{UE_VERSION}}",
+  "defaultBuildPlatform": "{{DEFAULT_BUILD_PLATFORM}}",
   "editorTarget": "{{EDITOR_TARGET}}",
   "primaryModule": "{{PRIMARY_MODULE}}",
   "win64EditorDll": "Binaries/Win64/UE4Editor-{{PRIMARY_MODULE}}.dll",
   "win64UhtManifest": "Intermediate/Build/Win64/{{EDITOR_TARGET}}/Development/{{EDITOR_TARGET}}.uhtmanifest",
+  "uhtManifests": [
+    "Intermediate/Build/Win64/{{EDITOR_TARGET}}/Development/{{EDITOR_TARGET}}.uhtmanifest",
+    "Intermediate/Build/Android/{{PRIMARY_MODULE}}/Development/{{PRIMARY_MODULE}}.uhtmanifest"
+  ],
   "platforms": [
     "Win64",
     "Android",
@@ -21,6 +26,7 @@
   ],
   "hooks": {
     "deferredBuild": true,
+    "deferredBuildBinaries": [],
     "ruleBudgetMaxBytes": 24000,
     "ruleBudgetWarnBytes": 20000
   },

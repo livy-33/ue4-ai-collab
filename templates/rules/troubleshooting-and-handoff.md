@@ -10,6 +10,8 @@ description: UE4 跨机器构建/迁移故障排查对照表、模拟器转译�
 | 典型症状 | 根因定位与标准处置 |
 | --- | --- |
 | 换用/误用另一份同版本引擎后报错且旧缓存消失 | UBT 在发现引擎路径变化时会清空旧 `PCH`/`.obj`；编译前必先校验 `Intermediate/Build/.../*.uhtmanifest` 的 `RootLocalPath` 与补丁状态（不能只看检查脚本退出码为 0） |
+| `git commit` 清空工作区后触发几十个 `Module.*.cpp` 合并块重编 | UBT 默认自适应 Unity 会随 `git status` 动态踢出/并回 `.cpp`；在共享 `BuildConfiguration.xml` 中配置 `<bUseAdaptiveUnityBuild>false</bUseAdaptiveUnityBuild>` 关闭自适应洗牌 |
+| 重启 AI 宿主或切换终端后增量编译报 `cl.exe D8050` / `C1083` | `Makefile.ubt` 缓存了已失效的宿主临时 `TMP` 路径；调用 UBT 前在同一进程显式将 `TEMP`/`TMP`/`TMPDIR` 固定到仓库内持久化目录（如 `Saved/CompatibilityBuild/shared-tmp`） |
 | 编辑器内运行现象与 Git 最新提交不一致 | 核对运行中 `UE4Editor` 进程命令行里的 `.uproject` 绝对路径与日志路径，排除打开了历史副本目录；严禁强杀正在编辑的进程 |
 | 资产加载报损坏、或 macOS/Linux 报缺文件 | 先运行 `git lfs pull` 与 `git lfs fsck` 排除未拉取的文本指针；检查 Windows 历史文件大小写冲突与 include/资源路径大小写 |
 | `copy` / UHT / `aapt` / `rungradle.bat` 报路径异常 | 将引擎、仓库、SDK、缓存迁至无空格、无中文的短 ASCII 本地路径；Windows `rungradle.bat` 使用 `subst` 盘符时勿强删用户已有盘符映射 |

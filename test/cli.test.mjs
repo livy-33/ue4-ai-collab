@@ -188,6 +188,9 @@ test('sync 迁移旧配置：补齐缺失字段且保留已有值', () => {
   assert.equal(init(dir).status, 0);
   const cfgPath = path.join(dir, 'ue4-collab.config.json');
   const cfg = JSON.parse(read(cfgPath));
+  delete cfg.defaultBuildPlatform;
+  delete cfg.uhtManifests;
+  delete cfg.hooks.deferredBuildBinaries;
   delete cfg.hooks.ruleBudgetWarnBytes;
   delete cfg.delivery;
   cfg.gitGuard.requireLfs = false;
@@ -195,12 +198,28 @@ test('sync 迁移旧配置：补齐缺失字段且保留已有值', () => {
 
   assert.equal(runCli(['sync', '--target', dir]).status, 0);
   const migrated = JSON.parse(read(cfgPath));
+  assert.equal(migrated.defaultBuildPlatform, 'HostEditor');
+  assert.ok(Array.isArray(migrated.uhtManifests) && migrated.uhtManifests.length >= 2);
+  assert.deepEqual(migrated.hooks.deferredBuildBinaries, []);
   assert.equal(migrated.hooks.ruleBudgetWarnBytes, 20000);
   assert.ok(migrated.delivery);
   assert.equal(migrated.gitGuard.requireLfs, false);
   // requireLfs=false 渲染进 LFS 转发钩子与安装脚本
   assert.match(read(path.join(dir, '.githooks/pre-push')), /REQUIRE_LFS="0"/);
   assert.match(read(path.join(dir, '.githooks/install-githooks.sh')), /REQUIRE_LFS="0"/);
+});
+
+test('init --default-platform android 正确写入配置与 AGENTS.md 默认构建目标说明', () => {
+  const dir = freshProject();
+  const r = init(dir, ['--default-platform', 'android']);
+  assert.equal(r.status, 0, r.stderr);
+  const cfg = JSON.parse(read(path.join(dir, 'ue4-collab.config.json')));
+  assert.equal(cfg.defaultBuildPlatform, 'Android');
+  const agents = read(path.join(dir, 'AGENTS.md'));
+  assert.match(agents, /`Android \/ Development`（宿主编辑器 `DemoEditor` 默认不编译/);
+  const d = runCli(['doctor', '--target', dir]);
+  assert.equal(d.status, 0, d.stdout + d.stderr);
+  assert.match(d.stdout, /0 FAIL/);
 });
 
 test('dry-run 不写盘', () => {
@@ -320,7 +339,9 @@ test('拒绝非法配置、不支持的 schema 及越界覆盖层，预检不改
   const dir = freshProject();
   const config = path.join(dir, 'ue4-collab.config.json');
   for (const bad of [[], null, { schemaVersion: 99 }, { gitGuard: { requireLfs: 'false' } },
-    { gitGuard: { overlayDir: '../Elsewhere' } }, { hooks: { ruleBudgetMaxBytes: 'oops' } }]) {
+    { gitGuard: { overlayDir: '../Elsewhere' } }, { hooks: { ruleBudgetMaxBytes: 'oops' } },
+    { defaultBuildPlatform: 'PS5' }, { uhtManifests: ['../outside.uhtmanifest'] },
+    { hooks: { deferredBuildBinaries: ['/abs/bin.so'] } }]) {
     write(config, JSON.stringify(bad));
     assert.equal(runCli(['sync', '--target', dir]).status, 1);
     assert.equal(read(config), JSON.stringify(bad));

@@ -25,7 +25,9 @@ description: 本机开发路径快照、工具链核验基线、本地部署例�
 | Windows SDK | `<e.g. 10.0.19041.0>` |
 | Android SDK / NDK | `<SDK_DIR>` / `<NDK_DIR>`（记录 Target SDK、Build-Tools 与 NDK 版本） |
 | JDK / Gradle / AGP | `<JDK_DIR>` / `<GRADLE_DIR>` / `<AGP_VER>` |
-| 固定 UBT 配置目录 | `Saved/CompatibilityBuild/shared-ue-user` |
+| AI 协作脚本解释器（可选） | `<如 Windows 使用 PowerShell 7，记录 pwsh.exe 路径；复现时显式带 -NoLogo -NoProfile，不擅自改写仓库既有 .cmd 启动器>` |
+| 固定 UBT 配置目录 | `Saved/CompatibilityBuild/shared-ue-user`（建议在 `BuildConfiguration.xml` 配置 `<bUseAdaptiveUnityBuild>false</bUseAdaptiveUnityBuild>`） |
+| 固定持久化临时目录（`TEMP`/`TMP`/`TMPDIR`） | `Saved/CompatibilityBuild/shared-tmp`（防 AI 宿主清理临时目录导致 `Makefile.ubt` 报 `D8050`/`C1083`） |
 | 本机默认环境变量陷阱 | `<如有旧 JAVA_HOME / GRADLE_HOME 冲突请记录在此>` |
 
 ## 3. 本机已核验的引擎补丁与本地例外

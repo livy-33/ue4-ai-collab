@@ -18,14 +18,15 @@ description: >-
    - 若已有另一个 `UnrealBuildTool` 正在构建同一仓库，必须等待其结束，禁止并行抢锁。
 
 ### 2. 读取项目配置与本机快照
-1. 读取仓库根 `ue4-collab.config.json`（确认 `uprojectFile`、`editorTarget`、`win64UhtManifest`）与 `.agents/rules/local-environment.md`（若存在）。
+1. 读取仓库根 `ue4-collab.config.json`（确认 `uprojectFile`、`defaultBuildPlatform`、`editorTarget`、`uhtManifests` / `win64UhtManifest`）与 `.agents/rules/local-environment.md`（若存在）。若 `defaultBuildPlatform` 为移动端（如 `Android`）且用户未明确要求调试/PIE/蓝图或刷新 Cook 宿主模块，不得默认先行或顺带编译宿主编辑器。
 2. 按目标平台先阅读对应构建规则：`.agents/rules/build-win64.md`、`.agents/rules/build-android.md` 或 `.agents/rules/build-ios.md`。
 
-### 3. 四项编译参数一致性强校验（防清空 PCH）
-1. **引擎根目录一致性**：若 `Intermediate/Build/.../*.uhtmanifest` 存在，解析 `RootLocalPath` 并断言与本次 `$engineRoot` 严格一致；同时核对 `Engine/Build/Build.version`。
+### 3. 五项编译参数一致性强校验（防清空 PCH 与 Unity 大洗牌）
+1. **引擎根目录一致性**：若对应目标的 `Intermediate/Build/.../*.uhtmanifest` 存在，解析 `RootLocalPath` 并断言与本次 `$engineRoot` 严格一致；同时核对 `Engine/Build/Build.version`。
 2. **引擎补丁与 UBT 重建校验**：若项目采用专用已补丁引擎，运行补丁检查脚本并**显式断言输出为已适配状态**（不仅看退出码为 0），并确认 `UnrealBuildTool.exe` 已按补丁重建。
 3. **编译器工具链与调试信息开关一致**：沿用本机固定唯一 VS/Xcode/NDK 路径，核对现有 `Binaries/` 中 `.pdb` 状态，不随意切换 `-NoDebugInfo`。
-4. **复用固定 UBT 用户配置目录**：指向固定共享 `BuildConfiguration.xml` 目录（不每次新建临时目录），仅将本次 `-log=` 输出到带时间戳的新日志文件；检查 `MaxProcessorCount` 与物理内存匹配（16 GB 机建议 `<= 3`）。
+4. **复用固定 UBT 用户配置目录并关闭自适应 Unity**：指向固定共享 `BuildConfiguration.xml` 目录（不每次新建临时目录），确认配置 `<bUseAdaptiveUnityBuild>false</bUseAdaptiveUnityBuild>` 避免 `git commit` 后合并块洗牌，仅将本次 `-log=` 输出到带时间戳的新日志文件；检查 `MaxProcessorCount` 与物理内存匹配（16 GB 机建议 `<= 3`）。
+5. **固定持久化 `TEMP`/`TMP`/`TMPDIR`**：在同一进程显式将临时目录指向固定持久化路径（如 `Saved/CompatibilityBuild/shared-tmp`），防止 AI 宿主临时目录失效引发 `cl.exe D8050`/`C1083`；日常增量不额外传 `-NoUBTMakefiles`。
 
 ### 4. 执行构建与诚实验收
 1. 核对 `.uproject` 的 `PreBuildSteps` 是否会覆写 `*.Build.cs`，构建前后分别执行 `git status --short` 确认未产生意外脏文件。

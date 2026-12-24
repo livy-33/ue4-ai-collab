@@ -5,7 +5,7 @@ description: UE4 Android（ARMv7/ARM64）工具链与 Gradle 依赖固定、Andr
 
 # Android 构建、签名与交付规范（UE {{UE_VERSION}}）
 
-在 Windows 宿主构建 Android 前，需先满足 `.agents/rules/build-win64.md` 中的宿主编辑器与引擎补丁前提，并核对 `.agents/rules/local-environment.md` 中的本机 SDK/NDK/JDK/Gradle 快照。
+新机器初始化或 C++ 反射改动导致 Cook 需刷新宿主模块时，需先满足 `.agents/rules/build-win64.md` 中的宿主编辑器与引擎补丁前提；若项目在 `ue4-collab.config.json` 中将 `defaultBuildPlatform` 设为 `Android`，日常 Android 增量开发默认**不编译宿主编辑器**（仅在明确要求本机/网络调试、PIE 或蓝图调整时按需编译）。构建前先核对 `.agents/rules/local-environment.md` 中的本机 SDK/NDK/JDK/Gradle 快照。
 
 ---
 

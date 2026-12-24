@@ -74,6 +74,62 @@ test('Stop：宿主平台编辑器二进制更新于源码时不提醒（含热�
   assert.equal(r.stdout, '{}');
 });
 
+test('Stop：Android .so 更新于源码时不提醒，即使宿主编辑器二进制缺失或陈旧', () => {
+  const { dir, env, hook } = setupProject();
+  const src = path.join(dir, 'Source/Demo/Foo.cpp');
+  write(src, '// x');
+  setOld(src);
+  const staleHost = path.join(dir, 'Binaries', HOST_BIN_DIR, HOST_BIN);
+  write(staleHost, 'old');
+  const veryOld = new Date(Date.now() - 7200 * 1000);
+  fs.utimesSync(staleHost, veryOld, veryOld);
+  write(path.join(dir, 'Binaries', 'Android', 'Demo-arm64-es2.so'), 'so');
+  const r = runHook(hook('check-deferred-build.mjs'), claudeStop(dir), { env });
+  assert.equal(r.stdout, '{}');
+});
+
+test('Stop：defaultBuildPlatform 为 Android 时优先读取 Android uhtmanifest 并提示按需编译宿主编辑器', () => {
+  const dir = initRepo(mkTmp('ue4c-hook-android-'));
+  write(path.join(dir, 'Demo.uproject'), '{}');
+  const rInit = runCli(['init', '--target', dir, '--no-githooks', '--default-platform', 'Android']);
+  assert.equal(rInit.status, 0, rInit.stderr);
+  const stateTmp = mkTmp('ue4c-state-');
+  const env = { TMPDIR: stateTmp, TMP: stateTmp, TEMP: stateTmp };
+
+  write(path.join(dir, 'Source/Demo/Foo.cpp'), '// x');
+  write(
+    path.join(dir, 'Intermediate/Build/Win64/DemoEditor/Development/DemoEditor.uhtmanifest'),
+    JSON.stringify({ RootLocalPath: 'D:\\UE4Win64Old' })
+  );
+  write(
+    path.join(dir, 'Intermediate/Build/Android/Demo/Development/Demo.uhtmanifest'),
+    JSON.stringify({ RootLocalPath: 'D:\\UE4AndroidCompat' })
+  );
+
+  const r = runHook(path.join(dir, '.agents/hooks/check-deferred-build.mjs'), claudeStop(dir), { env });
+  const out = JSON.parse(r.stdout);
+  assert.equal(out.decision, 'block');
+  assert.match(out.reason, /D:\\UE4AndroidCompat/);
+  assert.match(out.reason, /默认构建目标为 Android/);
+  assert.match(out.reason, /五项锁定参数/);
+});
+
+test('Stop：hooks.deferredBuildBinaries 配置的自定义产物更新于源码时不提醒', () => {
+  const { dir, env, hook } = setupProject();
+  const cfgPath = path.join(dir, 'ue4-collab.config.json');
+  const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
+  cfg.platforms = ['Linux'];
+  cfg.hooks.deferredBuildBinaries = ['Binaries/Linux/DemoServer'];
+  fs.writeFileSync(cfgPath, JSON.stringify(cfg, null, 2));
+
+  const src = path.join(dir, 'Source/Demo/Server.cpp');
+  write(src, '// x');
+  setOld(src);
+  write(path.join(dir, 'Binaries/Linux/DemoServer'), 'elf');
+  const r = runHook(hook('check-deferred-build.mjs'), claudeStop(dir), { env });
+  assert.equal(r.stdout, '{}');
+});
+
 test('Stop：同一秒内编译后修改和再次编辑均提醒，跨会话互不影响', () => {
   const { dir, env, hook } = setupProject();
   const src = path.join(dir, 'Source/Demo/Foo.cpp');
